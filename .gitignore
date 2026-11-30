@@ -9,3 +9,6 @@ export/
 # OS junk
 .DS_Store
 Thumbs.db
+
+# Keys kept out of the repo (tools/export_web.sh puts the Talo key in the web build)
+secrets/

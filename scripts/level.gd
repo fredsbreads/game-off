@@ -32,8 +32,12 @@ const FOREST_FLOOR_ROW := 300.0   # the art's forest floor (its pixel row): on t
 const FOREST_TOP_ROW := 95.0      # the canopy's edge: at the ceiling
 const FOREST_PARALLAX := Vector2(0.06, 0.4)   # how much the farthest and nearest layers move with her
 const EARTH := Color(0.22, 0.11, 0.09)
-const EARTH_DEPTH := 40.0         # the earth band, then a fade into the dark
-const EARTH_DARK := Color(0.04, 0.03, 0.03)
+const EARTH_DEPTH := 24.0         # the least earth there is before its fade (a phone's little ground)
+const FADE_STEPS := 8             # its fade into the dark, along the screen's bottom edge
+const FADE_STEP_H := 10.0
+const EARTH_DARK := Color(0.04, 0.03, 0.03)   # (only past the bottom edge)
+const STONE_LAYERS := 3           # stones scattered down through the earth, in bands this deep
+const STONE_LAYER_H := 40.0
 const TURF := Color(0.16, 0.28, 0.15)   # the floor's top edge, under the grass
 const TURF_H := 8.0
 const GRASS_TINT := Color(1.45, 1.0, 0.5)   # the grass art's teal, to a muted olive
@@ -97,6 +101,20 @@ func set_seed(value: int) -> void:
 	_rng.seed = value
 
 
+## The daily run (main.gd): everyone's chains the same that day. Each chain is
+## made from its own seed (the day's, the level, and how many chains this
+## level has laid so far), so a run that levels up sooner or later, or plays
+## an auto-chain, still meets the same chains at each level. 0: off.
+var daily_seed := 0
+var _daily_laid := {}   # level -> chains laid at it
+
+
+func _daily_reseed() -> void:
+	var n: int = _daily_laid.get(level, 0)
+	_rng.seed = ("%d/%d/%d" % [daily_seed, level, n]).hash()
+	_daily_laid[level] = n + 1
+
+
 func ensure_generated(player_x: float) -> void:
 	while _cursor < player_x + AHEAD_TILES:
 		if spawn_hold or _could_level_up(player_x):
@@ -108,10 +126,15 @@ func ensure_generated(player_x: float) -> void:
 			# never popping in.
 			_held = false
 			_cursor = maxf(_cursor, player_x + CameraRig.VIEW_TILES - CameraRig.HOME_TILES + 1.0)
+		var laid_at := [level, int(_daily_laid.get(level, 0))]
+		if daily_seed != 0:
+			_daily_reseed()
 		var pattern := _pick_pattern()
 		if _is_debut(pattern.get("name", "")):
 			_cursor_row = Rules.Row.FLOOR   # her debut: on the floor
 		_append_pattern(pattern)
+		if daily_seed != 0:
+			sections.back()["daily"] = laid_at   # (thrown away, its number is used again)
 	while tiles.size() < _cursor + Patterns.BREAK:
 		tiles.append(Rules.Tile.GROUND)
 
@@ -362,6 +385,9 @@ func rebuild_ahead(from_x: float) -> void:
 			_shadow_intro_done = false
 		if section["name"].begins_with("grunts after auto"):
 			grunts_next = true   # (thrown away unmet: laid again)
+		if section.has("daily"):
+			var lv: int = section["daily"][0]
+			_daily_laid[lv] = mini(int(_daily_laid.get(lv, 0)), int(section["daily"][1]))
 		for enemy in section["enemies"]:
 			var e: Enemy = enemy
 			if is_instance_valid(e):
@@ -505,19 +531,30 @@ func _draw_forest(bottom: float) -> void:
 		var x := vl - fposmod(vl * p, w)
 		for j in int(ceil((_view_size.x + w) / w)) + 1:
 			draw_texture_rect(tex, Rect2(x + j * w, gy - FOREST_FLOOR_ROW * sc, w, tex.get_height() * sc), false)
-	# The floor: a band of earth fading into the dark, turf along its top.
-	draw_rect(Rect2(x0, gy, wide, EARTH_DEPTH), EARTH)
-	for k in 8:
-		draw_rect(Rect2(x0, gy + EARTH_DEPTH + k * 10.0, wide, 10.0), EARTH.darkened(0.12 * (k + 1)))
-	draw_rect(Rect2(x0, gy + EARTH_DEPTH + 80.0, wide, bottom - gy), EARTH_DARK)
+	# The floor: earth down to just above the screen's bottom edge, then its
+	# fade into the dark (FADE_STEPS bands) along the very bottom; turf along
+	# its top.
+	var view_bottom := (get_viewport().get_canvas_transform().affine_inverse() * get_viewport_rect().size).y   # (the screen's bottom edge, in the world)
+	# (Little ground showing, a phone's: the steps shrink so it still all fits.)
+	var step := minf(FADE_STEP_H, maxf(view_bottom - gy - EARTH_DEPTH, 8.0) / FADE_STEPS)
+	var fade_from := view_bottom - FADE_STEPS * step
+	draw_rect(Rect2(x0, gy, wide, fade_from - gy), EARTH)
+	for k in FADE_STEPS:
+		draw_rect(Rect2(x0, fade_from + k * step, wide, step), EARTH.darkened(0.12 * (k + 1)))
+	var dark_from := fade_from + FADE_STEPS * step
+	draw_rect(Rect2(x0, dark_from, wide, maxf(bottom - dark_from, 0.0)), EARTH_DARK)
 	draw_rect(Rect2(x0, gy, wide, TURF_H), TURF)
 	# Stones and roots in it, fixed to the world (they scroll with it).
 	var first_cell := int(floor(vl / 32.0)) - 1
 	for i in range(first_cell, first_cell + int(_view_size.x / 32.0) + 3):
 		var h := absi((i * 73856093) ^ 19349663) % 1000
-		if h % 3 == 0:
-			var sy := gy + 12.0 + float((h / 20) % int(EARTH_DEPTH - 22.0))
-			draw_rect(Rect2(i * 32.0 + float(h % 20), sy, 8.0 + float(h % 3) * 4.0, 4.0), EARTH.lightened(0.12))
+		if h % 3 == 0:   # (a few stones near the top, then more scattered all the way down)
+			for k in STONE_LAYERS:
+				var hk := absi((i * 73856093) ^ (k * 83492791) ^ 19349663) % 1000
+				if k > 0 and hk % 2 == 1:
+					continue
+				var sy := gy + 12.0 + k * STONE_LAYER_H + float((hk / 20) % int(STONE_LAYER_H - 8.0))
+				draw_rect(Rect2(i * 32.0 + float(hk % 20), sy, 8.0 + float(hk % 3) * 4.0, 4.0), EARTH.lightened(0.12))
 		if h % 5 == 1:
 			draw_rect(Rect2(i * 32.0 + 6.0, gy + 6.0, 4.0, 8.0 + float(h % 4) * 4.0), EARTH.darkened(0.25))
 	# Grass along the floor (drawn at twice its size, as the characters are).

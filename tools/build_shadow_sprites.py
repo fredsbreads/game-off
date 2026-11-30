@@ -90,7 +90,7 @@ def arc_layer(i, alpha=1.0):
     return arc
 
 
-# Her idle frames hold the katana (the player's: assets/sprites/katana.png)
+# Her fall frames hold the katana (the player's: assets/sprites/katana.png)
 # in her hanging back hand, as the player holds it in her death fall
 # (player.gd: KATANA_HELD_ANGLE, KATANA_GRIP), behind her body.
 KATANA_ANGLE = 3.7   # radians, clockwise on screen: tip down and back
@@ -123,10 +123,24 @@ def with_katana(frame, hand=None):
     return out
 
 
+# Her idle's katana: the player's own (assets/sprites/kunoichi_idle_katana.png,
+# drawn to go under each of her idle frames), in the Shadow's colours.
+IDLE_KATANA = "assets/sprites/kunoichi_idle_katana.png"
+
+
+def with_idle_katana(frame, i):
+    strip_ = Image.open(IDLE_KATANA)
+    katana = recolour(strip_.crop((i * SMALL, 0, (i + 1) * SMALL, SMALL)), eye=False)
+    out = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+    out.alpha_composite(katana)
+    out.alpha_composite(frame)
+    return out
+
+
 def main():
     sheet = Image.open("assets/sprites/kunoichi.png")
     poses = Image.open("assets/sprites/attack/poses.png")
-    idle = [on_canvas(with_katana(recolour(small_frame(sheet, i))), IDLE_OFFSET) for i in range(6)]
+    idle = [on_canvas(with_idle_katana(recolour(small_frame(sheet, i)), i), IDLE_OFFSET) for i in range(6)]
     fall = [on_canvas(with_katana(recolour(small_frame(sheet, i)), FALL_HAND), IDLE_OFFSET) for i in range(30, 33)]   # (the sheet's row 5: the player's fall, player.gd ANIMS)
     bare = [recolour(poses.crop((k * F, 0, (k + 1) * F, F))) for k in range(3)]
     # Swings: per pose, bare / with its arc / the arc fading.

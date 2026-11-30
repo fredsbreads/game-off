@@ -174,6 +174,19 @@ func _ready() -> void:
 	_sprite.material = Palette.sprite_material()   # her hair: red, pink from level 10
 	_play("idle")
 	add_child(_sprite)
+	# Standing (the idle art has no sword): her katana in her back hand, a
+	# frame of its own under each idle frame.
+	_idle_katana = Sprite2D.new()
+	_idle_katana.texture = IDLE_KATANA
+	_idle_katana.hframes = 6
+	_idle_katana.centered = false
+	_idle_katana.offset = -FEET
+	_idle_katana.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_idle_katana.scale = Vector2(SPRITE_SCALE, SPRITE_SCALE)
+	_idle_katana.z_index = -1   # (her far arm: behind her)
+	_idle_katana.material = Palette.sprite_material()   # (its hilt in her second colour)
+	add_child(_idle_katana)
+	_update_idle_katana()
 
 	zap_fx = Fx.new()
 	zap_fx.top_level = true   # world coordinates, drawn over her
@@ -235,6 +248,17 @@ func _play(anim: String) -> void:
 	var feet: Vector2 = ANIMS[anim][5]
 	_sprite.offset = -feet
 	_sprite.play(anim)
+	_update_idle_katana()
+
+
+## Her katana in her hand while she stands (idle), placed for this frame;
+## hidden otherwise (the other poses have their own).
+func _update_idle_katana() -> void:
+	if _idle_katana == null:
+		return
+	_idle_katana.visible = _sprite.visible and _sprite.animation == "idle" and _katana == null
+	if _idle_katana.visible:
+		_idle_katana.frame = _sprite.frame % _idle_katana.hframes
 
 
 ## A kill: show one of the strike poses (never the same one twice in a row).
@@ -464,6 +488,10 @@ const FALL_HAND := Vector2(35, 56)        # her right hand in the fall frames (a
 const KATANA_HELD_ANGLE := 3.7            # radians: tip down and back
 const KATANA_GRIP := 5.0                  # art pixels of hilt inside her hand
 var _katana: Sprite2D
+# Standing still she holds it in her back hand (the idle art has no sword):
+# drawn frame by frame to go under the idle frames (the same 96 px frames).
+const IDLE_KATANA := preload("res://assets/sprites/kunoichi_idle_katana.png")
+var _idle_katana: Sprite2D
 var _dissolve := 0.0
 var _dissolve_material: ShaderMaterial
 
@@ -594,6 +622,7 @@ func _crackle(vel: Vector2, arcs: int, sparks: int) -> void:
 
 
 func _process(delta: float) -> void:
+	_update_idle_katana()
 	position = Vector2(x * Rules.TILE, Rules.surface_y(row)) + _death_offset
 	# On the ceiling the whole player (sprite and markers) is upside down.
 	scale.y = -1.0 if row == Rules.Row.CEILING else 1.0

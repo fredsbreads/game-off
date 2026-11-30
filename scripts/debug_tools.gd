@@ -11,6 +11,8 @@ extends Node
 ##   --shots=DIR    save a screenshot every --shot-every frames (default 45)
 ##   --shot-count=N how many screenshots before quitting (default 8)
 ##   --level=N      start the run at level N
+##   --daily        today's daily run (from level 1, timed, ends after level 25)
+##   --daily-name=X the name its time is posted under (Talo dev data)
 ##   --chain=STEPS  the run's first chain, written out (Patterns.parse_chain),
 ##                  e.g. --chain="F K( f v d ) D S( v f v d v / f v d / v d v f )"
 
@@ -22,6 +24,7 @@ var main: Node
 var bot := false
 var bot_no_empty := false   # --bot-no-empty: the bot only teleports onto an enemy (it runs between chains)
 var bot_delay := 0.0
+var daily_name := ""
 var tutorial := false   # --tutorial: the run is the tutorial (level 0)   # --bot-delay=S: in a chain's freeze, the bot waits this long before its move
 var autostart := false
 var soak_target := 0.0
@@ -48,6 +51,10 @@ func _ready() -> void:
 			"bot-delay": bot_delay = float(value)
 			"bot-no-empty": bot_no_empty = true
 			"tutorial": tutorial = true
+			"daily":
+				main._daily = true
+				main._retry = true   # (straight into it)
+			"daily-name": daily_name = value
 			"autostart": autostart = true
 			"soak": soak_target = float(value)
 			"seed": main.level.set_seed(int(value))
@@ -182,6 +189,10 @@ func force_move(move: int) -> void:
 func on_level_up(level: int) -> void:
 	if soak_target > 0.0:
 		print("  LEVEL %d at %d m (kills %d)" % [level, main.distance, main.kills])
+
+
+func on_daily_board(board: Dictionary) -> void:
+	print("DAILY BOARD ", board)
 
 
 func on_death(kind: String) -> void:

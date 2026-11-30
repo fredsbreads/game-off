@@ -16,7 +16,7 @@ const HINT_SIZE := 18
 const BYLINE := "A game by FredTheBread"
 ## [what it is, the work and who made it]
 const CREDITS := [
-	["Kunoichi", "Inspired by Ninja 2D Pixel Character, by mirokaz"],
+	["The Lady", "Inspired by Ninja 2D Pixel Character, by mirokaz"],
 	["Enemies", "Martial Hero, Martial Hero 2, Martial Hero 3 and Hero Knight, by LuizMelo"],
 	["Frog", "Frogs Pixel Asset Pack, by Pop Shop Packs"],
 	["Forest", "Free Pixel Night Forest, by thqian"],

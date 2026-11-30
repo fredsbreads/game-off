@@ -24,8 +24,6 @@ const BG_BOTTOM := Color(0.02, 0.01, 0.02)
 const BUTTON_SIZE := Vector2(300, 58)
 const BUTTON_GAP := 14.0
 const LABEL_SIZE := 26
-const HINT_TOUCH := "Tap Left: Up/Down    Tap Right: Forward    Both: Diagonal"
-const HINT_KEYS := "Left: Up/Down    Right: Forward    Both: Diagonal"
 
 ## Her: running (the run sheet, as in the game), at a whole-number scale
 ## (crisp pixels).
@@ -107,13 +105,17 @@ func close() -> void:
 	visible = false
 
 
+## The daily run's button shows once she's played (main.gd sets it).
+var daily_open := false
+
+
 func _buttons() -> Array[String]:
 	var b: Array[String] = ["play"]
 	if level_choice:
 		b.append("level")
-	b.append("options")
-	if Hud.rotated:   # (a phone held upright: under Options, above Credits)
-		b.append("flip")
+	if daily_open:
+		b.append("daily")
+	b.append("options")   # (Flip Screen, for upright phones, is in Options)
 	b.append("credits")
 	return b
 
@@ -123,6 +125,7 @@ func _button_text(id: String) -> String:
 		"play": return "PLAY"
 		"level": return "Tutorial" if start_level == 0 else "Start At Level %d" % start_level
 		"flip": return "Flip Screen"
+		"daily": return "Daily Speedrun"
 		"options": return "Options"
 		"credits": return "Credits"
 	return ""
@@ -132,7 +135,8 @@ func _button_text(id: String) -> String:
 
 ## A fresh press while the menu is open; `pos` = its game-screen position
 ## (taps and clicks only). Returns "play", "level", "level_back" (a left key
-## on the level button: the level before), "flip", "options", "credits" or "".
+## on the level button: the level before), "daily", "flip", "options",
+## "credits" or "".
 func handle(event: InputEvent, pos: Vector2) -> String:
 	var ids := _buttons()
 	if event is InputEventKey:
@@ -308,9 +312,6 @@ func _draw() -> void:
 			draw_polyline(line, Color(1, 0.94, 0.94, k), maxf(lw * 0.6, 1.0), true)
 	for i in _buttons().size():
 		_draw_button(i)
-	var f := ThemeDB.fallback_font
-	var hw := f.get_string_size((HINT_TOUCH if Hud.is_touch() else HINT_KEYS), HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
-	draw_string(f, Vector2((size.x - hw) / 2.0, size.y - 20.0), (HINT_TOUCH if Hud.is_touch() else HINT_KEYS), HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.5))
 
 
 func _draw_her() -> void:
@@ -358,17 +359,19 @@ func _draw_button(i: int) -> void:
 		_draw_level_selector(r, picked)
 		return
 	var play := id == "play"
-	var fill := Color(TITLE_RED, 0.3) if play else Color(1, 1, 1, 0.07)
+	var gold := Palette.setting_secondary()   # (the daily: in the Flawless Color, to stand out)
+	var daily := id == "daily"
+	var fill := Color(TITLE_RED, 0.3) if play else (Color(gold, 0.16) if daily else Color(1, 1, 1, 0.07))
 	if picked:
 		fill = Color(fill, fill.a + 0.12)
 	draw_rect(r, fill)
-	var border := Color(1, 0.45, 0.5, 0.95) if play else Color(1, 1, 1, 0.55)
+	var border := Color(1, 0.45, 0.5, 0.95) if play else (Color(gold, 0.95) if daily else Color(1, 1, 1, 0.55))
 	draw_rect(r, Color.WHITE if picked else border, false, 2.0)
 	var f := ThemeDB.fallback_font
 	var text := _button_text(id)
 	var s := 30 if play else LABEL_SIZE
 	var w := f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, s).x
-	draw_string(f, Vector2(r.position.x + (r.size.x - w) / 2.0, r.position.y + r.size.y / 2.0 + s * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, s, Color.WHITE)
+	draw_string(f, Vector2(r.position.x + (r.size.x - w) / 2.0, r.position.y + r.size.y / 2.0 + s * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, s, gold if daily else Color.WHITE)
 
 
 ## The start level: a setting you step through, not a button. "<  Start

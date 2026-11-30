@@ -54,6 +54,11 @@ var _over_stats: Array = []     # [[value, label, best, new best], ...] on the g
 var _over_hint := ""
 var _over_start_note := ""   # e.g. "Started At 5" (under the level; empty from level 1)
 var _over_t := 0.0              # seconds the game-over screen has shown
+var _over_title := "GAME OVER"
+var _over_daily := false        # the daily run's end (its Tutorial button is "Leaderboard"; Retry is today's run again)
+var _daily_label: Control       # the daily run's clock, in the ground under her (drawn: _draw_daily_clock)
+var _daily_text := ""
+const DAILY_CLOCK_SIZE := 40
 ## On a computer the game-over screen has buttons only: New Run (picked
 ## first) over Main Menu. (On touch screens a tap anywhere starts a new run.)
 var _retry_button: Control
@@ -103,6 +108,9 @@ var _message_visible_before_pause := false
 # centred above the ceiling row (scripts/top_bar.gd).
 var _top: TopBar
 var credits: CreditsScreen   # the title screen's Credits
+var leaderboard: LeaderboardScreen   # the daily run's (from its start and end screens)
+var daily_intro: DailyIntro          # the daily run's start screen (the title screen's "Daily Speedrun")
+var name_entry: NameEntry            # her name for the daily leaderboard
 # The tutorial: "Tap Left", "Tap Right", "Tap Both" stacked on the right of
 # the screen, each with an arrow to its left showing where that move takes
 # her from where she is (up or down; forward; up-right or down-right). Dull
@@ -131,6 +139,11 @@ func _ready() -> void:
 	_score = _label(30, Vector2(20, 10))
 	_distance = _label(20, Vector2(22, 50))
 	_kills = _label(30, Vector2(20, 10))
+	_daily_label = Control.new()
+	_daily_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_daily_label.draw.connect(_draw_daily_clock)
+	_daily_label.visible = false
+	add_child(_daily_label)
 
 	_chain = _label(34, Vector2.ZERO)
 	_chain.size.x = 200
@@ -246,7 +259,7 @@ func _ready() -> void:
 	_over_tutorial_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_over_tutorial_button.size = FLIP_BUTTON_SIZE
 	_over_tutorial_button.visible = false
-	_over_tutorial_button.draw.connect(func() -> void: _draw_menu_style_button(_over_tutorial_button, "Tutorial", false, not is_touch() and _over_sel == 1))
+	_over_tutorial_button.draw.connect(func() -> void: _draw_menu_style_button(_over_tutorial_button, "Leaderboard" if _over_daily else "Tutorial", false, not is_touch() and _over_sel == 1))
 	add_child(_over_tutorial_button)
 
 	auto_overlay = AutoOverlay.new()
@@ -258,6 +271,12 @@ func _ready() -> void:
 	options.closed.connect(_on_options_closed)   # over everything but the "turn your phone" screen
 	credits = CreditsScreen.new()
 	add_child(credits)
+	daily_intro = DailyIntro.new()
+	add_child(daily_intro)
+	name_entry = NameEntry.new()
+	add_child(name_entry)
+	leaderboard = LeaderboardScreen.new()   # (over the daily's start screen, which opens it)
+	add_child(leaderboard)
 
 	# The "turn your phone" screen, in the title screen's look: its dark
 	# background, the heading in her red with a glow, a red frog croaking
@@ -517,7 +536,126 @@ func pulse_progress() -> void:
 	_top.pulse()
 
 
+## The daily run's clock (main.gd, every frame of the run): centred in the
+## ground under her (`floor_y`: the floor's top on screen).
+func set_daily_time(text: String, floor_y: float) -> void:
+	_daily_label.visible = true
+	_daily_text = text
+	var view := get_viewport().get_visible_rect().size
+	var mid := (clampf(floor_y, view.y * 0.5, view.y) + view.y) / 2.0
+	_daily_label.position = Vector2(0.0, mid)
+	_daily_label.size = Vector2(view.x, 0.0)
+	_daily_label.queue_redraw()
+
+
+## The clock's digits each in a slot as wide as the widest digit, so it
+## stays put as they tick (only a new minutes digit moves it).
+func _draw_daily_clock() -> void:
+	var font := ThemeDB.fallback_font
+	var fs := DAILY_CLOCK_SIZE
+	var slot := 0.0
+	for d in "0123456789":
+		slot = maxf(slot, font.get_string_size(d, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x)
+	var widths: Array[float] = []
+	var total := 0.0
+	for c in _daily_text:
+		var w := slot if c >= "0" and c <= "9" else font.get_string_size(c, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		widths.append(w)
+		total += w
+	var x := (_daily_label.size.x - total) / 2.0
+	var base := fs * 0.35   # (the control's y is the clock's middle)
+	for i in _daily_text.length():
+		var c := _daily_text[i]
+		var cw := font.get_string_size(c, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		var at := Vector2(x + (widths[i] - cw) / 2.0, base)
+		_daily_label.draw_string_outline(font, at, c, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 8, Color(0, 0, 0, 0.85))
+		_daily_label.draw_string(font, at, c, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color.WHITE)
+		x += widths[i]
+
+
+## The daily run's end (main.gd): "DAILY CLEAR" with her time and today's
+## best, or GAME OVER with how far she got. Retry is today's run again.
+## A clear's RANK column fills in once her time's posted (set_daily_rank).
+## The clear screen's RANK: e.g. ("#3", "Today"), or ("-", "Posting...").
+func set_daily_rank(value: String, note: String) -> void:
+	var row := _daily_row("RANK")
+	if not row.is_empty():
+		row[0] = value
+		row[4] = note
+		_pause_dim.queue_redraw()
+
+
+## The clear screen once the leaderboard says (main.gd): a new best time for
+## today or not, and today's best under her time. A new best is in the
+## Flawless Color: her time ("NEW BEST" under it) and her rank. (Her flawless
+## streak has its own: set_daily_flawless_best.)
+func set_daily_best(fresh: bool, best_note: String) -> void:
+	var time := _daily_row("TIME")
+	if time.is_empty():
+		return
+	if fresh and not time[3]:
+		_over_t = minf(_over_t, 0.35)   # (its "NEW BEST" pops in now)
+	time[3] = fresh
+	time[4] = best_note
+	for row in _over_stats:
+		if row.size() > 5:
+			row[5] = fresh
+	_pause_dim.queue_redraw()
+
+
+## Her peak flawless streak: today's best under it, in the Flawless Color
+## ("NEW BEST") if this run beat it (or it's her first today).
+func set_daily_flawless_best(best: int, fresh: bool) -> void:
+	var row := _daily_row("PEAK FLAWLESS")
+	if not row.is_empty():
+		row[3] = fresh
+		row[4] = "Best Today: %d" % best
+		_pause_dim.queue_redraw()
+
+
+func _daily_row(label: String) -> Array:
+	if not _over_daily:
+		return []
+	for row in _over_stats:
+		if row[1] == label:
+			return row
+	return []
+
+
+func show_daily_over(stats: Dictionary) -> void:
+	_daily_label.visible = false
+	var cleared: bool = stats["cleared"]
+	var best: String = stats["best"]
+	var best_note := "Best Today: " + best if best != "" else "No Clear Today Yet"
+	# ([value, label, best, new best, note, in the Flawless Color])
+	if cleared:
+		_over_title = "DAILY CLEAR"
+		var fresh: bool = stats["new_best"]
+		_over_stats = [["-", "RANK", 0, false, "", fresh], [stats["time"], "TIME", 0, fresh, best_note, fresh],
+				[stats["best_sweep"], "PEAK FLAWLESS", 0, stats["new_flawless"], "Best Today: %d" % int(stats["best_flawless"])]]
+	else:
+		_over_title = "GAME OVER"
+		_over_stats = [[stats["level"], "LEVEL REACHED", 0, false, ""], [stats["time"], "TIME", 0, false, best_note],
+				[stats["best_sweep"], "PEAK FLAWLESS", 0, stats["new_flawless"], "Best Today: %d" % int(stats["best_flawless"])]]
+	_over_daily = true
+	_over_start_note = ""
+	_over_hint = "Tap Anywhere To Retry" if is_touch() else ""
+	_over_sel = 0
+	_menu_button.visible = true
+	_retry_button.visible = not is_touch()
+	_over_tutorial_button.visible = true   # (as "Leaderboard")
+	_over_options_button.visible = true
+	_on_over_screen = true
+	_redraw_over_buttons()
+	_backdrop_mode = "over"
+	_over_t = 0.0
+	_pause_dim.visible = true
+	_pause_dim.queue_redraw()
+
+
 func show_game_over(stats: Dictionary) -> void:
+	_over_title = "GAME OVER"
+	_over_daily = false
 	var lines := "GAME OVER\n\n"
 	if SHOW_DISTANCE_UI:
 		lines += "Distance  %d m\n" % int(stats["distance"])
@@ -643,7 +781,7 @@ func _draw_backdrop() -> void:
 	if _backdrop_mode == "pause":
 		_draw_glow_title(c, "PAUSED", 60, top + 62.0, view.x, a)
 		return
-	_draw_glow_title(c, "GAME OVER", 66, top + 64.0, view.x, a, MainMenu.TITLE_TEXT_RED, false)   # (the red of the title screen's RED FLASH)
+	_draw_glow_title(c, _over_title, 66, top + 64.0, view.x, a, MainMenu.TITLE_TEXT_RED, false)   # (the red of the title screen's RED FLASH)
 	# The stats: small labels over big numbers, side by side.
 	var font := ThemeDB.fallback_font
 	var col_w := 210.0
@@ -659,12 +797,13 @@ func _draw_backdrop() -> void:
 		# A new best: the number in the Flawless Color, glowing, and "NEW BEST"
 		# under it (popping in); else a quiet "Best N".
 		var fresh: bool = _over_stats[i].size() > 3 and _over_stats[i][3]
+		var lit: bool = fresh or (_over_stats[i].size() > 5 and _over_stats[i][5])   # (a daily's new best: all in gold)
 		var gold := Palette.setting_secondary()
 		var vpos := Vector2(cx - vw / 2.0, sy + 72.0)
-		if fresh:
+		if lit:
 			for j in 12:
 				c.draw_string(font, vpos + Vector2.RIGHT.rotated(j * TAU / 12.0) * 5.0, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 46, Color(gold, 0.1 * a))
-		c.draw_string(font, vpos, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 46, Color(gold, a) if fresh else Color(1, 1, 1, a))
+		c.draw_string(font, vpos, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 46, Color(gold, a) if lit else Color(1, 1, 1, a))
 		var note := ""
 		var note_col := Color(1, 1, 1, 0.45 * a)
 		if label == "LEVEL" and _over_start_note != "":
@@ -673,6 +812,8 @@ func _draw_backdrop() -> void:
 		elif fresh:
 			note = "NEW BEST"
 			note_col = Color(gold, a)
+		elif _over_stats[i].size() > 4:
+			note = _over_stats[i][4]   # (the daily run's: its own words)
 		elif _over_stats[i].size() > 2:
 			note = "Best: %d" % _over_stats[i][2]
 		if note != "":
@@ -1149,6 +1290,20 @@ func tutorial_count(key: String, n: int) -> void:
 		_tut_lit[key] = 0.0
 
 
+const KEYCAP_PAD := 12.0
+
+## A key, as on a keyboard: a rounded box, its bottom edge thicker (its side).
+func _draw_keycap(c: Control, r: Rect2, col: Color, fade: float) -> void:
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(1, 1, 1, 0.07 * fade)
+	box.border_color = col
+	box.set_border_width_all(2)
+	box.border_width_bottom = 5
+	box.set_corner_radius_all(8)
+	box.anti_aliasing = true
+	c.draw_style_box(box, r)
+
+
 func finish_tutorial() -> void:
 	_tut_fizzle = 0.0
 
@@ -1160,9 +1315,9 @@ func _draw_tutorial() -> void:
 	var touch := is_touch()
 	var up := tutorial_on_floor
 	var prompts := [
-		["left", "Tap Left" if touch else "Left Shift", Vector2(0, -1) if up else Vector2(0, 1)],
-		["right", "Tap Right" if touch else "Right Shift", Vector2(1, 0)],
-		["both", "Tap Both" if touch else "Both Shifts", (Vector2(1, -1) if up else Vector2(1, 1)).normalized()],
+		["left", "Tap Left" if touch else "L-Shift", Vector2(0, -1) if up else Vector2(0, 1)],
+		["right", "Tap Right" if touch else "R-Shift", Vector2(1, 0)],
+		["both", "Tap Both" if touch else "Press Both", (Vector2(1, -1) if up else Vector2(1, 1)).normalized()],
 	]
 	for p in prompts:   # how many of each so far (drawn apart, right-aligned in a column)
 		p.append("%d/%d" % [mini(int(_tut_count.get(p[0], 0)), tutorial_reps), tutorial_reps])
@@ -1173,12 +1328,17 @@ func _draw_tutorial() -> void:
 	const COUNT_GAP := 24.0   # between the longest name and the counts
 	var widest_name := 0.0
 	var widest_count := 0.0
+	# On a computer the key names are keycaps (a box round them), so they read
+	# as keys to press (not "shift left"); "Press Both" stays plain words.
+	var pad := KEYCAP_PAD if not touch else 0.0
 	for p in prompts:
-		widest_name = maxf(widest_name, font.get_string_size(p[1], HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE).x)
+		var cap := 2.0 * pad if p[0] != "both" else 0.0
+		widest_name = maxf(widest_name, font.get_string_size(p[1], HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE).x + cap)
 		widest_count = maxf(widest_count, font.get_string_size(p[3], HORIZONTAL_ALIGNMENT_LEFT, -1, SIZE).x)
 	var widest := widest_name + COUNT_GAP + widest_count
 	# The block, centred on the right side (where "Tap Right" was), its lines centred on the middle.
 	var left := v.x * 0.8 - (ARROW + GAP + widest) / 2.0
+	left = minf(left, v.x - (ARROW + GAP + widest) - 26.0 - 16.0)   # (the panel kept on screen)
 	var top := v.y * 0.5 - LINE
 	var fade := 1.0
 	var drift := 0.0
@@ -1215,8 +1375,12 @@ func _draw_tutorial() -> void:
 		c.draw_line(a, b, col, w, true)
 		var head := 11.0 * pop
 		c.draw_colored_polygon(PackedVector2Array([b + dir * 2.0, b - dir * head + dir.orthogonal() * head * 0.7, b - dir * head - dir.orthogonal() * head * 0.7]), col)
-		# The words.
-		var pos := Vector2(left + ARROW + GAP, cy + size * 0.35)
+		# The words (a keycap round a key's name on a computer).
+		var keycap := not touch and key != "both"
+		var pos := Vector2(left + ARROW + GAP + (pad if keycap else 0.0), cy + size * 0.35)
+		if keycap:
+			var kw := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			_draw_keycap(c, Rect2(Vector2(pos.x - pad, cy - size * 0.62), Vector2(kw + pad * 2.0, size * 1.24)), col, fade)
 		if lit:
 			for j in 12:   # a glow, as the title's
 				c.draw_string(font, pos + Vector2.RIGHT.rotated(j * TAU / 12.0) * 5.0, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(MainMenu.TITLE_TEXT_RED, 0.08 * fade))

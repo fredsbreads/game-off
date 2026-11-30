@@ -211,6 +211,14 @@ func text(pos: Vector2, value: String, size: int, color: Color, speed := 0.0, li
 	_items.append({"kind": "text", "t": 0.0, "life": life, "pos": pos, "text": value, "size": size, "color": color, "speed": speed, "rise": rise, "secondary": secondary})
 
 
+## She's stopped (cut down): words keeping pace with her run stop too, staying
+## over where she fell (TOO SLOW, MISSED: they'd sail on across the screen).
+func stop_drift() -> void:
+	for it in _items:
+		if it["kind"] == "text":
+			it["speed"] = 0.0
+
+
 ## Words drawn in the world were scaled with every zoom of the camera (the
 ## small punch on each kill never quite stops while she's comboing): their
 ## letters blurred a different way each frame, fuzzy while running, sharp

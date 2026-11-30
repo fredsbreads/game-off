@@ -209,6 +209,11 @@ const SHADOW_SETTLE := 0.15
 # her (three slashes around her, then the big strike); she fizzles out as she
 # falls (Shadow.fall).
 var _shadow_reveal := 0.0   # (this clash) seconds until she's done blinking
+# A round of hers is on one clock: all the time its windows would have given
+# one by one (her clash's, then each remnant cut's, shrinking with the chain
+# as ever), to spend as the player likes. -1: no round on.
+var _round_left := -1.0
+var _round_total := 0.0
 var _shadow_finish := false   # the auto-chain's finish is on the Shadow (her own chain, not an auto-chain)
 var _felled_shadow: Shadow = null   # (this teleport) the Shadow it killed
 var _fooled_hold := false   # the Fooled beat: zoomed in on the wrong cut, input ignored
@@ -388,7 +393,14 @@ func _ready() -> void:
 		debug.main = self
 		add_child(debug)
 	_read_test_link()
-	if LEVEL_CHOICE and progression.level == 1 and not _retry_tutorial:   # (not set by the debug --level option; the tutorial: level 1)
+	if not _retry:
+		_daily = false   # (the title screen: a daily run ends there)
+	if _daily:
+		progression.level = DAILY_FIRST_LEVEL
+		level.level = DAILY_FIRST_LEVEL
+		Rules.speed = Rules.speed_for_level(level.level)
+		level.daily_seed = daily_seed()   # (everyone's chains the same today)
+	if LEVEL_CHOICE and progression.level == 1 and not _retry_tutorial and not _daily:   # (not set by the debug --level option; the tutorial: level 1)
 		var start := _session_start_level
 		progression.level = start if start in _unlocked_start_levels() else 1
 		level.level = progression.level
@@ -443,7 +455,10 @@ func _ready() -> void:
 		_retry = false
 		begin(false)   # a retry goes straight into the run (no tutorial)
 	else:
-		# The level choice shows once a later start level is unlocked.
+		# The level choice shows once a later start level is unlocked; the
+		# daily run once she's played at all.
+		hud.menu.daily_open = _save_flag("played")
+		_send_crash_report()
 		hud.menu.open(progression.level, LEVEL_CHOICE and _unlocked_start_levels().size() > 1)
 		if not debug:
 			# The music plays on the title screen too. Deferred: the scene is
@@ -1078,7 +1093,7 @@ func _start_tutorial() -> void:
 	hud.pulse_skip(SKIP_PULSE_TIME)   # (right away: it can be skipped)
 	hud.coach_dim = false   # (free play: her katanas lit, nothing dimmed)
 	_kunai_beat = 1
-	hud.show_coach("Teleport To Your Katanas", "", _kunai_spots())
+	hud.show_coach("Teleport To Your Katanas", "You Strike Where You Land", _kunai_spots())   # (not on the way: passing an enemy doesn't cut him)
 
 
 func _drill_key(move: int) -> String:
@@ -1126,6 +1141,33 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not _is_fresh_press(event):
 		return
 	# The Options screen, while it's open, takes every press.
+	if _daily_name_pending:
+		get_viewport().set_input_as_handled()
+		return   # (her name's asked for in a moment)
+	if hud.leaderboard.visible:
+		get_viewport().set_input_as_handled()
+		hud.leaderboard.handle(event)
+		return
+	if hud.name_entry.visible:
+		get_viewport().set_input_as_handled()
+		if event is InputEventKey or event is InputEventScreenTouch or event is InputEventMouseButton:
+			hud.name_entry.handle(event, Vector2.ZERO if event is InputEventKey else _screen_pos(event))
+		return
+	if hud.daily_intro.visible:
+		get_viewport().set_input_as_handled()
+		if event is InputEventKey or event is InputEventScreenTouch or event is InputEventMouseButton:
+			match hud.daily_intro.handle(event, Vector2.ZERO if event is InputEventKey else _screen_pos(event)):
+				"start":
+					if not hud.needs_portrait():
+						_request_fullscreen()
+						_daily = true
+						_retry = true   # (straight into the run, on today's chains)
+						get_tree().reload_current_scene()
+				"board":
+					_open_daily_board()
+				"back":
+					hud.daily_intro.close()
+		return
 	if hud.credits.visible:
 		get_viewport().set_input_as_handled()
 		hud.credits.handle(event)
@@ -1197,6 +1239,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not hud.needs_portrait():
 					_request_fullscreen()
 					begin()
+			"daily":
+				_open_daily_intro()
 			"level":
 				hud.menu.keep_level_picked()   # (pressing it again steps it again)
 				_choose_start_level(0)
@@ -1298,6 +1342,79 @@ func _unhandled_input(event: InputEvent) -> void:
 ## Set just before a retry reloads the scene: the new run starts at once
 ## instead of on the title screen.
 static var _retry := false
+
+
+# --- the daily run -----------------------------------------------------------
+# Today's run (from the title screen, once she's played; its start screen
+# first): from DAILY_FIRST_LEVEL on chains that are the same for everyone
+# today (the date, UTC, seeds them: see Level.daily_seed), timed; clearing
+# DAILY_LAST_LEVEL (reaching the level after it) ends it. A retry is another
+# go at today's.
+
+## Kept through a retry's reload (the title screen turns it off).
+static var _daily := false
+const DAILY_FINISH_BEAT := 0.8   # seconds on her clear before what comes next
+const DAILY_FIRST_LEVEL := 21
+const DAILY_LAST_LEVEL := 25
+var _daily_time := 0.0   # seconds of play this run (the pause menu stops it)
+
+
+## Today's date (UTC: the same day everywhere at once), e.g. "2026-11-28".
+static func daily_date() -> String:
+	return Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()))
+
+
+static func daily_seed() -> int:
+	return ("red flash daily " + daily_date()).hash()
+
+
+## A time as the daily shows it: 12:34.56 (minutes, seconds, hundredths).
+static func daily_time_text(t: float) -> String:
+	return DailyBoard.time_text(t)
+
+
+## Today's best time (seconds), or -1.
+func _daily_best() -> float:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	return float(cfg.get_value("daily", daily_date(), -1.0))
+
+
+## Today's highest peak flawless streak in a daily before this run (-1: none
+## yet), and kept as `this_run` if that's higher.
+func _daily_flawless_before(this_run: int) -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	var before := int(cfg.get_value("daily_flawless", daily_date(), -1))
+	if this_run > before and not debug:
+		cfg.set_value("daily_flawless", daily_date(), this_run)
+		cfg.save(SAVE_PATH)
+	return before
+
+
+func _save_daily_best(t: float) -> void:
+	if debug:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("daily", daily_date(), t)
+	cfg.save(SAVE_PATH)
+
+
+## She's cleared the last level: the run's over, timed.
+func _daily_finish() -> void:
+	if state != State.PLAYING:
+		return
+	player.running = false
+	hud.set_pause_button_visible(false)
+	_clear_pending()
+	_hitstop = 0.0
+	# A beat on the moment she clears it (the clock stopped), then on.
+	state = State.OVER
+	_daily_name_pending = true   # (no press skips past it)
+	await get_tree().create_timer(DAILY_FINISH_BEAT).timeout
+	_daily_name_pending = false
+	_game_over()
 ## Set with _retry by the game-over screen's "Tutorial": the new run is the
 ## tutorial, then a run from level 1 (whatever level runs were starting at),
 ## and New Run starts at level 1 after that.
@@ -1305,6 +1422,10 @@ static var _retry_tutorial := false
 
 
 func _replay_tutorial() -> void:
+	if _daily:
+		_open_daily_board()   # (the daily run's end: that button is "Leaderboard")
+		return
+	_daily = false
 	_retry = true
 	_retry_tutorial = true
 	_session_start_level = 1   # (New Run starts at level 1 from now on, too)
@@ -1537,6 +1658,10 @@ func _physics_process(delta: float) -> void:
 	if get_tree().paused:
 		return
 	_state_time += delta
+	if _daily and state == State.PLAYING and not hud.needs_portrait():   # (held sideways, play waits)
+		_daily_time += delta
+		var to_screen := get_viewport_rect().size.x / (CameraRig.VIEW_TILES * Rules.TILE)
+		hud.set_daily_time(daily_time_text(_daily_time), (Rules.GROUND_Y - cam.top()) * to_screen)
 	var moving := false
 	match state:
 		State.PLAYING:
@@ -1904,6 +2029,7 @@ func _teleport(move: int) -> void:
 		_note_escapes()   # one she just went past (skipped) breaks the streak now, mid-chain
 		var targets := _chain_targets(to_x, to_row)
 		_pause_is_chain = not targets.is_empty()
+		var shadow_round := false   # (this kill was the Shadow's clash: a new round of hers)
 		_pause_length = maxf(kill_pause_for_level(level.level) - KILL_PAUSE_STEP * (chain - 1), KILL_PAUSE_FLOOR)
 		_pause_min = KILL_PAUSE_MIN
 		if _clashed:
@@ -1915,7 +2041,9 @@ func _teleport(move: int) -> void:
 				# added to the window (the player may go after her sooner).
 				_pause_length += _shadow_reveal
 				_shadow_reveal = 0.0
+				shadow_round = true
 		_hitstop = _pause_length if _pause_is_chain else KILL_HIT
+		_shadow_round_clock(shadow_round)
 
 		_pause_elapsed = 0.0
 		if _pause_is_chain and _charged and not _auto:
@@ -1967,13 +2095,13 @@ func _finisher(k: Enemy, grade: String, to_rainbow := false) -> void:
 	# The whole thing the first time in a run; after that, the quick one. With
 	# Red (Original) picked, always the quick one (no colour changes to show).
 	# The rainbow's (100): five slashes, a new colour on each.
-	var quick := _finished_before or Palette.keeps_red()
+	var quick := _finished_before or Palette.keeps_red() or _daily   # (the daily: always the quick ones, as if she'd had them before)
 	_finished_before = true
 	_fin_rainbow = to_rainbow
 	if to_rainbow:
 		# Quick the second time in a run, or with the rainbow turned off in
 		# Options (no colours to show: she keeps hers).
-		quick = _rainbowed_before or not Settings.rainbow
+		quick = _rainbowed_before or not Settings.rainbow or _daily
 		_rainbowed_before = true
 		_rainbow_tier = true
 		_set_save_flag("rainbow_unlocked")   # (Options now offers "Flawless Rainbow")
@@ -1985,7 +2113,7 @@ func _finisher(k: Enemy, grade: String, to_rainbow := false) -> void:
 	# where it is and back (see _finisher_level_up).
 	# (Its own flags, kept per run (the scene reloads for each): the first golden and the
 	# first rainbow grow even when their finishers are the quick ones.)
-	_fin_explain = not (_lit_rainbow if to_rainbow else _lit_golden)
+	_fin_explain = not (_lit_rainbow if to_rainbow else _lit_golden) and not _daily
 	if to_rainbow:
 		_lit_rainbow = true
 	else:
@@ -2538,6 +2666,29 @@ func _knights_after_drop() -> Array[Knight]:
 	if sh:
 		return _fooled_attackers(sh)   # (in her fight: hers come, wherever they are)
 	return _strikers()
+
+
+## The Shadow's round clock (see _round_left), as a kill's pause is set:
+## the time the cut just made took comes off it; her clash starts a round
+## (the clock: that clash's window plus each remnant's, as they'd have come
+## one by one); a cut in the round gets what's left of it (the markers drain
+## with the round, not each cut).
+func _shadow_round_clock(new_round: bool) -> void:
+	if _round_left >= 0.0:
+		_round_left -= _pause_elapsed   # (the pause this press ended)
+	var sh := _engaged_shadow()
+	if sh == null or _auto or not _pause_is_chain:
+		_round_left = -1.0
+		return
+	if new_round:
+		_round_total = _pause_length
+		for i in range(1, sh.remnants_left() + 1):
+			_round_total += maxf(kill_pause_for_level(level.level) - KILL_PAUSE_STEP * (chain + i - 1), KILL_PAUSE_FLOOR)
+		_round_left = _round_total
+	elif _round_left < 0.0:
+		return   # (no round on: a plain pause)
+	_hitstop = maxf(_round_left, 0.0)
+	_pause_length = _round_total
 
 
 ## The Shadow whose fight is on (clashed, not yet cut down), or null. In it
@@ -3166,6 +3317,33 @@ func _shadow_need() -> Enemy:
 	return null
 
 
+## The crashed session's log the page kept (tools/crashlog.js), or "".
+func _crash_report() -> String:
+	if not OS.has_feature("web"):
+		return ""
+	return str(JavaScriptBridge.eval("window.rfCrashReport ? window.rfCrashReport() : ''", true))
+
+
+## After a crash (the page kept that session's log): sent to Talo
+## (DailyBoard) by itself, in the background, once a session. If it can't
+## be sent, the log stays and it's tried again next time the game opens.
+static var _crash_tried := false
+
+func _send_crash_report() -> void:
+	if _crash_tried or not DailyBoard.available():
+		return
+	var report := _crash_report()
+	if report == "":
+		return
+	_crash_tried = true
+	var who := _daily_name()
+	if who == "":
+		who = "player-%d" % randi()
+	var err: String = await _daily_board().send_report(report, who)
+	if err == "":
+		JavaScriptBridge.eval("window.rfCrashSent && window.rfCrashSent()", true)
+
+
 ## (Testing, the web) what the game's doing, every CRASHLOG_BEAT seconds, for
 ## the page's crash log (export_web.sh): after a crash, ?crashlog=1 shows the
 ## last of these with any errors around them.
@@ -3323,6 +3501,8 @@ func _end_chain(grade: String, word: String = "") -> void:
 			level.ensure_generated(player.x)
 			if debug:
 				debug.on_level_up(progression.level)
+			if _daily and progression.level > DAILY_LAST_LEVEL:
+				_daily_finish.call_deferred()
 	chain = 0
 	chain_points = 0
 	_chain_awaiting = false
@@ -3340,6 +3520,7 @@ func _die(kind: String, killer: Enemy = null) -> void:
 		_rewind_pending = true   # (too late: shown dying, then rewound to try again)
 		hud.show_coach("Too Late!", "Strike The Instant It's Red")
 	state = State.DYING
+	text_fx.stop_drift()   # (a TOO SLOW or MISSED as she's cut down stays over her)
 	hud.set_pause_button_visible(false)
 	_state_time = 0.0
 	_killer = killer
@@ -3358,6 +3539,7 @@ func _die(kind: String, killer: Enemy = null) -> void:
 		e.clear_glint()   # no red glints lingering on the death moment
 		if e is Knight:
 			(e as Knight).relax()   # out of her stance (not the one who struck: she's mid-blow)
+			(e as Knight).thread = false   # (no lightning to her next spot: the run's over)
 	var body := Vector2(player.x * Rules.TILE, Rules.body_center_y(player.row))
 	_death_focus = body
 	if killer and not is_instance_valid(_second_killer):
@@ -3411,6 +3593,9 @@ func _game_over() -> void:
 	_state_time = 0.0
 	if progression.level >= 1 and _lesson == Lesson.NONE and not _tutorial:
 		_set_save_flag("played")   # (a run, not the tutorial: the level choice can show)
+	if _daily:
+		_daily_game_over()
+		return
 	var final_score := score()
 	var new_best := final_score > best_score
 	if new_best:
@@ -3421,6 +3606,189 @@ func _game_over() -> void:
 		"score": final_score, "best": best_score, "new_best": new_best,
 		"bests": _update_bests(),
 	})
+
+
+## The title screen's "Daily Speedrun": its start screen.
+func _open_daily_intro() -> void:
+	var di := hud.daily_intro
+	di.day = daily_date()
+	di.first_level = DAILY_FIRST_LEVEL
+	di.last_level = DAILY_LAST_LEVEL
+	di.show_board = DailyBoard.available() and _save_flag("daily_played")
+	di.open()
+
+
+## The daily run's end: cleared (her time, and today's best) or cut down
+## (how far she got). Her usual bests aren't touched.
+func _daily_game_over() -> void:
+	_set_save_flag("daily_played")   # (its start screen offers the leaderboard from now on)
+	var cleared := progression.level > DAILY_LAST_LEVEL
+	var best := _daily_best()
+	var new_best := cleared and (best < 0.0 or _daily_time < best - 0.001)
+	if new_best:
+		_save_daily_best(_daily_time)
+		best = _daily_time
+	# Shown at once by the browser's own memory; posted to the leaderboard,
+	# the board has the last word (it remembers what the browser may have
+	# forgotten), so it can still change.
+	var posting := cleared and DailyBoard.available()
+	_daily_fl_before = _daily_flawless_before(best_sweep)
+	_daily_local_new = new_best
+	_daily_local_note = "Best Today: " + daily_time_text(best) if best >= 0.0 else "No Clear Today Yet"
+	hud.show_daily_over({
+		"cleared": cleared, "time": daily_time_text(_daily_time), "new_best": new_best,
+		"best": daily_time_text(best) if best >= 0.0 else "",
+		"level": progression.level, "best_sweep": best_sweep,
+		"best_flawless": maxi(_daily_fl_before, best_sweep), "new_flawless": best_sweep > _daily_fl_before,
+	})
+	if posting:
+		_post_daily_time.call_deferred(_daily_time)
+
+
+# The leaderboard (DailyBoard, on Talo). Her name is asked for the first time
+# she clears a daily (kept in the save, and offered again when it's asked).
+var _board: DailyBoard
+var _daily_local_new := false   # a new best by this browser's own memory (if the board can't say)
+var _daily_local_note := ""
+var _daily_fl_before := -1   # today's best peak flawless before this run (-1: the first today)
+var _daily_name_pending := false   # the clear screen's up, her name about to be asked: presses wait
+var _daily_name_new := false   # her name was just entered: the leaderboard opens once her time's posted
+
+
+func _daily_board() -> DailyBoard:
+	if _board == null:
+		_board = DailyBoard.new()
+		add_child(_board)
+	return _board
+
+
+func _daily_name() -> String:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	return str(cfg.get_value("daily", "name", ""))
+
+
+func _save_daily_name(name: String) -> void:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	cfg.set_value("daily", "name", name)
+	cfg.save(SAVE_PATH)   # (test runs too: their posts are Talo dev data)
+
+
+## A name for the leaderboard: the one she used before, or asked for (the
+## game's own name entry, straight from her clear, over the results).
+func _ask_daily_name() -> String:
+	var name := _daily_name()
+	if name != "":
+		return name
+	if debug and debug.daily_name != "":   # (test runs: --daily-name)
+		name = NameFilter.check(debug.daily_name, [])
+		if name != "":
+			_save_daily_name(name)
+		return name
+	hud.name_entry.open("", "Daily Clear: " + daily_time_text(_daily_time))
+	var got := [""]
+	var done := [false]
+	var on_name := func(n: String) -> void:
+		got[0] = n
+		done[0] = true
+	var on_skip := func() -> void:
+		done[0] = true
+	hud.name_entry.submitted.connect(on_name, CONNECT_ONE_SHOT)
+	hud.name_entry.skipped.connect(on_skip, CONNECT_ONE_SHOT)
+	while not done[0]:
+		await get_tree().process_frame
+	if hud.name_entry.submitted.is_connected(on_name):
+		hud.name_entry.submitted.disconnect(on_name)
+	if hud.name_entry.skipped.is_connected(on_skip):
+		hud.name_entry.skipped.disconnect(on_skip)
+	name = got[0]
+	if name != "":
+		_save_daily_name(name)
+		_daily_name_new = true   # (once posted, straight on to the leaderboard)
+	return name
+
+
+## A cleared daily: her time posted, then her place shown under her level.
+func _post_daily_time(seconds: float) -> void:
+	var name: String = await _ask_daily_name()
+	if name == "":
+		hud.set_daily_rank("-", "Not Posted")
+		hud.set_daily_best(_daily_local_new, _daily_local_note)
+		return
+	hud.set_daily_rank("-", "Posting...")
+	var straight_on := _daily_name_new   # (her first: on from her name to the leaderboard, nothing in between)
+	_daily_name_new = false
+	if straight_on:
+		hud.leaderboard.open(daily_date(), name, "Posting Your Time...")
+		hud.leaderboard.locked = true
+	# Her best on the board so far (it outlasts the browser's memory of it):
+	# beating it is a new best.
+	var before := await _daily_board().fetch(daily_date(), name)
+	var had: Array = before.get("me", []) if before.get("error", "") == "" else []
+	var err := await _daily_board().post(daily_date(), name, seconds, best_sweep)
+	if err != "":
+		hud.set_daily_rank("-", err)
+		hud.set_daily_best(_daily_local_new, _daily_local_note)
+		if straight_on:
+			hud.leaderboard.locked = false
+			hud.leaderboard.show_board({"error": err})
+		return
+	var board := await _daily_board().fetch(daily_date(), name)
+	var me: Array = board.get("me", [])
+	if me.is_empty():
+		hud.set_daily_rank("-", "Posted")
+	else:
+		hud.set_daily_rank("#%d" % int(me[0]), "Today, As " + name)
+	if before.get("error", "") == "":
+		var fresh := had.is_empty() or seconds < float(had[2]) - 0.001
+		var best_time := seconds if fresh else float(had[2])
+		if fresh or best_time < _daily_best() or _daily_best() < 0.0:
+			_save_daily_best(best_time)
+		hud.set_daily_best(fresh, "Best Today: " + daily_time_text(best_time))
+		if not had.is_empty() and had.size() > 3 and int(had[3]) > _daily_fl_before:
+			# The board remembers a higher one than the browser did (it forgot).
+			_daily_fl_before = int(had[3])
+			_daily_flawless_before(_daily_fl_before)
+			hud.set_daily_flawless_best(maxi(_daily_fl_before, best_sweep), best_sweep > _daily_fl_before)
+	else:
+		hud.set_daily_best(_daily_local_new, _daily_local_note)
+	if debug:
+		debug.on_daily_board(board)
+	if straight_on:
+		hud.leaderboard.show_board(board)   # (where her first post put her)
+		hud.leaderboard.locked = false
+		_open_daily_board(true)
+
+
+## The leaderboard screen: fetched as it opens, and again every
+## DAILY_BOARD_REFRESH seconds while it's up (others' new times come in).
+const DAILY_BOARD_REFRESH := 20.0
+
+var _board_opened := 0   # (each opening's refreshing stops when it's closed or opened again)
+
+## (`already_up`: it's open with the board in: just keep it fresh.)
+func _open_daily_board(already_up := false) -> void:
+	_board_opened += 1
+	var opened := _board_opened
+	var name := _daily_name()
+	if not already_up:
+		hud.leaderboard.open(daily_date(), name)
+	if not DailyBoard.available():
+		hud.leaderboard.show_board({"error": "No Leaderboard In This Build"})
+		return
+	var fetch_now := not already_up
+	while hud.leaderboard.visible and opened == _board_opened:
+		if fetch_now:
+			var board := await _daily_board().fetch(daily_date(), name)
+			if not hud.leaderboard.visible or opened != _board_opened:
+				return
+			hud.leaderboard.show_board(board)
+		fetch_now = true
+		var t := 0.0
+		while hud.leaderboard.visible and opened == _board_opened and t < DAILY_BOARD_REFRESH:
+			await get_tree().process_frame
+			t += get_process_delta_time()
 
 
 ## Her personal bests (kept in the save file, "bests"): the most kills and
