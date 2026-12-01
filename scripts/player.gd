@@ -109,7 +109,11 @@ const MARKER_COOLDOWN := Color(1, 1, 1, 0.12)   # plain, in the cooldown
 const MARKER_FOREST := Color(1, 1, 1, 0.65)      # plain on the forest background (it's outlined there too)
 const MARKER_OUTLINE := Color(0.06, 0.05, 0.05, 0.9)
 const MARKER_LIT := Color(0.95, 0.15, 0.2, 1.0) # an enemy is in this teleport's kill zone
-const MARKER_KATANA := preload("res://assets/sprites/kunoichi_sword_diagonal.png")  # hilt top-left, tip bottom-right
+## Her katana (hilt top-left, tip bottom-right) with 2 clear pixels round it: room for the outline the forest
+## background gives it. (A file of its own: padding it in code read the
+## texture back from the graphics card, which in a browser stalled every
+## scene load, a retry or the title screen, by a few tenths of a second.)
+const MARKER_KATANA_PADDED := preload("res://assets/sprites/kunoichi_sword_diagonal_padded.png")
 const MARKER_KATANA_SCALE := 1.25
 const MARKER_HEIGHT := 1.65      # tiles above the row's surface (just over an enemy's head)
 const MARKER_FOLLOW_RATE := 16.0 # how fast it glides onto an enemy and back (higher = snappier)
@@ -194,15 +198,10 @@ func _ready() -> void:
 
 	for i in 3:
 		var m := Sprite2D.new()
-		m.texture = MARKER_KATANA
+		m.texture = MARKER_KATANA_PADDED
 		m.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		var mat := ShaderMaterial.new()
 		mat.shader = MARKER_SHADER
-		# (Padded by 2 pixels: room for the outline the forest background gives it.)
-		var img := MARKER_KATANA.get_image()
-		var padded := Image.create(img.get_width() + 4, img.get_height() + 4, false, Image.FORMAT_RGBA8)
-		padded.blit_rect(img, Rect2i(Vector2i.ZERO, img.get_size()), Vector2i(2, 2))
-		m.texture = ImageTexture.create_from_image(padded)
 		m.material = mat
 		add_child(m)
 		_markers.append(m)

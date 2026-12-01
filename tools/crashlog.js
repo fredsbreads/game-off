@@ -11,22 +11,27 @@
   // and nothing went wrong, keep it all the same: the newest is what's shown).
   var prev = load(KEY);
   if (prev) save(KEY + "_prev", prev);
-  // That session crashed (didn't close, and wasn't in the background: a phone
-  // may drop a hidden tab), and the player was in it a while: kept for the
-  // title screen's "Send Report" until it's sent.
-  function crashed(s) {
-    if (!s || s.ended || !s.lines || s.lines.length < 4) return false;
+  // That session didn't close normally (crashed, or the phone killed it): kept
+  // for main.gd to send until it's sent. Every such session is sent, labelled:
+  // in the background when it went (a phone may drop a hidden tab), or still
+  // loading (no beat from the game yet).
+  function crashed(s) { return !!(s && !s.ended && s.lines && s.lines.length); }
+  function how(s) {
+    var where = "on screen";
     for (var i = s.lines.length - 1; i >= 0; i--) {
-      if (s.lines[i].indexOf(" PAGE ") >= 0) return s.lines[i].indexOf("hidden") < 0;
+      if (s.lines[i].indexOf(" PAGE ") >= 0) { where = s.lines[i].indexOf("hidden") >= 0 ? "IN THE BACKGROUND" : "on screen"; break; }
     }
-    return true;
+    var playing = s.lines.some(function (l) { return l.indexOf(" beat ") >= 0; });
+    var last = s.lines[s.lines.length - 1] || "";
+    return "Ended without closing, " + where + (playing ? "" : ", WHILE LOADING (no game beat yet)") +
+      ", about " + (parseFloat(last) || 0) + " s in";
   }
   if (crashed(prev) && load(KEY + "_sent") !== prev.started) save(KEY + "_crash", prev);
   // (main.gd) the crashed session's log as text, or "".
   window.rfCrashReport = function () {
     var c = load(KEY + "_crash");
     if (!c) return "";
-    return "Session started " + c.started + "\n" + c.ua + "\n" + c.lines.join("\n");
+    return how(c) + "\nSession started " + c.started + "\n" + c.ua + "\n" + c.lines.join("\n");
   };
   // (main.gd) it's been sent: never offered again.
   window.rfCrashSent = function () {
@@ -52,12 +57,16 @@
   window.addEventListener("unhandledrejection", function (e) { add("REJECT", e.reason && (e.reason.stack || e.reason.message) || e.reason); });
   window.addEventListener("pagehide", function () { cur.ended = "page closed normally"; save(KEY, cur); });
   document.addEventListener("visibilitychange", function () { add("PAGE", document.visibilityState); });
+  window.rfMark = function (what) { add("act", what); };   // (main.gd: presses, scene changes)
   window.rfBeat = function (what) {
     var m = performance && performance.memory;   // (Chrome only; Safari has none)
     var w = window.__rfWasm;   // the engine's memory (export_web.sh): every browser
     add("beat", what + (w ? " wasm=" + Math.round(w.buffer.byteLength / 1048576) + "MB" : "") + (m ? " jsheap=" + Math.round(m.usedJSHeapSize / 1048576) + "MB" : ""));
   };
-  add("PAGE", "loaded");
+  var nav = "";   // (how this page came: "reload" after a crash reload on iOS, "navigate", ...)
+  try { nav = performance.getEntriesByType("navigation")[0].type; } catch (e) {}
+  add("PAGE", "loaded (" + (nav || "?") + ") " + screen.width + "x" + screen.height + " dpr=" + (window.devicePixelRatio || 1) +
+      (navigator.deviceMemory ? " ram=" + navigator.deviceMemory + "GB" : ""));
 
   if (!/[?&]crashlog=1/.test(location.search)) return;
   var show = load(KEY + "_prev");

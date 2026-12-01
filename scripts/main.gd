@@ -307,7 +307,26 @@ func _enter_tree() -> void:
 var _speed_set := false
 
 
+## This scene's file, kept loaded for the whole session: a retry or the way
+## back to the title screen reloads the scene, and with nothing holding it
+## the engine loaded it (and everything it uses) from scratch each time, a
+## stall long enough to break up the music in a browser.
+static var _scene_keep: PackedScene
+
 func _ready() -> void:
+	var t0 := Time.get_ticks_msec()
+	if _scene_keep == null and scene_file_path != "":
+		_scene_keep = load(scene_file_path)
+	_crash_mark("scene start (retry=%s daily=%s)" % [_retry, _daily])
+	_ready_body()
+	_crash_mark("scene ready in %d ms (%s)" % [Time.get_ticks_msec() - t0, "title screen" if hud.menu.visible else State.keys()[state]])
+
+
+func _exit_tree() -> void:
+	_crash_mark("scene leaving (state=%s retry=%s daily=%s)" % [State.keys()[state], _retry, _daily])
+
+
+func _ready_body() -> void:
 	# Main and the HUD keep running while the game is paused (to read the
 	# resume press and show the pause screen); the world stops.
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -1130,6 +1149,11 @@ func _tutorial_move(move: int) -> void:
 
 func _input(event: InputEvent) -> void:
 	Hud.note_input(event)   # (keys or taps: what the words say)
+	# (The crash log) presses outside play: what she pressed last, and on what.
+	if state != State.PLAYING and event.is_pressed() and not event.is_echo() \
+			and (event is InputEventKey or event is InputEventScreenTouch or event is InputEventMouseButton):
+		var where := "" if event is InputEventKey else " at %s" % str(_screen_pos(event).round())
+		_crash_mark("press %s%s state=%s screen=%s" % [event.get_class().trim_prefix("InputEvent"), where, State.keys()[state], _screen_up()])
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -3032,12 +3056,17 @@ func _shadow_clash(sh: Shadow) -> void:
 	hud.flash(CLASH_FLASH, 0.12)
 	_shadow_reveal = CLASH_BEAT + blink_time * (path.size() - 1) + SHADOW_SETTLE
 	var prev := from
+	var sh_ref: WeakRef = weakref(sh)
 	for i in path.size():
 		var spot: Vector2 = path[i]
 		var at := Shadow.drawn_at(spot.x, int(spot.y))
 		var who: Knight = sh.remnants[i] if i < sh.remnants.size() else sh
-		var show := func(a: Vector2, b: Vector2, k: Knight, n: int) -> void:
-			if state != State.PLAYING or not is_instance_valid(k):
+		var show := func(a: Vector2, b: Vector2, k_ref: WeakRef, n: int) -> void:
+			# (weak: she may be gone by then, a death or a new run; a freed one
+			# can't be passed to it)
+			var k := k_ref.get_ref() as Knight
+			var her := sh_ref.get_ref() as Shadow
+			if state != State.PLAYING or k == null or her == null:
 				return
 			if k.alive:   # (the player may have caught up and cut it already)
 				k.visible = true
@@ -3046,10 +3075,10 @@ func _shadow_clash(sh: Shadow) -> void:
 			# fading smear of her along the way, and a whoosh rising through them.
 			cam.shake(0.07, 6.0)
 			fx.shards(b, Shadow.SHARD_COLOURS, 10, 120.0, 320.0)
-			_shadow_smear(sh, a, b)
+			_shadow_smear(her, a, b)
 			_teleport_sound.pitch_scale = 0.75 + 0.08 * n
 			_teleport_sound.play()
-		get_tree().create_timer(CLASH_BEAT + blink_time * i, false).timeout.connect(show.bind(prev, at, who, i))   # (waits while paused)
+		get_tree().create_timer(CLASH_BEAT + blink_time * i, false).timeout.connect(show.bind(prev, at, weakref(who), i))   # (waits while paused)
 		prev = at
 
 
@@ -3069,10 +3098,12 @@ func _shadow_clash_auto(sh: Shadow, path: Array) -> void:
 	hud.flash(CLASH_FLASH, 0.12)
 	var first: Knight = sh.remnants[0] if not sh.remnants.is_empty() else sh
 	var to := Shadow.drawn_at(first.tile_x, first.row)
+	var first_ref: WeakRef = weakref(first)   # (weak: it may be gone by then)
 	var show := func() -> void:
-		if state != State.PLAYING or not is_instance_valid(first) or not first.alive:
+		var f := first_ref.get_ref() as Knight
+		if state != State.PLAYING or f == null or not f.alive:
 			return
-		first.visible = true
+		f.visible = true
 		fx.strike(from, to, "shadow")
 	get_tree().create_timer(CLASH_BEAT, false).timeout.connect(show)
 
@@ -3199,7 +3230,11 @@ func _update_shadow_mood(delta: float) -> void:
 
 
 ## A low hum, looping cleanly (whole cycles over its 2 s), with a slow swell.
+static var _hum_made: AudioStreamWAV   # (made once a session: in a browser it took a moment)
+
 static func _hum_stream() -> AudioStreamWAV:
+	if _hum_made != null:
+		return _hum_made
 	var rate := 22050
 	var n := 2 * rate
 	var data := PackedByteArray()
@@ -3216,6 +3251,7 @@ static func _hum_stream() -> AudioStreamWAV:
 	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	w.loop_begin = 0
 	w.loop_end = n
+	_hum_made = w
 	return w
 
 
@@ -3349,6 +3385,23 @@ func _send_crash_report() -> void:
 ## last of these with any errors around them.
 const CRASHLOG_BEAT := 2.0
 var _crashlog_t := 0.0
+
+## (The crash log) a line now: what just happened (a press, a scene change).
+func _crash_mark(what: String) -> void:
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("window.rfMark && window.rfMark(%s)" % JSON.stringify(what), true)
+
+
+## (The crash log) which screen is up over the game.
+func _screen_up() -> String:
+	if hud == null:
+		return "?"
+	for n in ["leaderboard", "name_entry", "daily_intro", "credits", "options", "menu"]:
+		var c = hud.get(n)
+		if c is CanvasItem and (c as CanvasItem).visible:
+			return n
+	return "game"
+
 
 func _crashlog_beat(delta: float) -> void:
 	if not OS.has_feature("web"):
