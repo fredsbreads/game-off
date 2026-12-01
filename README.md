@@ -315,6 +315,13 @@ A bar above the ceiling row fills as you chain kills; filling it levels you up.
   `python3 tools/build_attack_arcs.py art/red_flash_attack_frames.piskel assets/sprites/attack`.
   The arcs sweep along the swing in the game (`shaders/swing_arc.gdshader`, `ARC_*` in `scripts/player.gd`).
 
+## License
+
+All rights reserved: see `LICENSE`. The source is public to read, but the
+game, its code and its own art may not be copied, redistributed or sold
+without permission. Third-party assets keep their own licences (credited
+above).
+
 ## Running it
 
 Open the folder in **Godot 4.3** (GL Compatibility renderer) and press Play.

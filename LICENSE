@@ -1,0 +1,22 @@
+Red Flash
+Copyright (c) 2026 FredTheBread. All rights reserved.
+
+This repository is public so its source can be read. That is the only
+permission given. No licence is granted to copy, modify, redistribute,
+publish, host, or sell this game or any part of it (its code, its art, its
+levels or its design), in original or modified form, for free or for money,
+without prior written permission from the copyright holder.
+
+Forking on GitHub is allowed only as GitHub's Terms of Service require; it
+grants no other rights.
+
+Third-party assets
+------------------
+Some files in this repository were made by others (character sprite packs,
+sound effects, music, lightning effects, fonts). They are not covered by the
+notice above: each stays under its own licence, as credited under "Art and
+sound" in README.md and in the licence files kept beside them in assets/.
+My own changes to them (recolours, edits, new frames) are covered by the
+notice above.
+
+To ask for permission, open an issue on this repository.
