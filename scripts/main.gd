@@ -414,10 +414,12 @@ func _ready_body() -> void:
 	_read_test_link()
 	if not _retry:
 		_daily = false   # (the title screen: a daily run ends there)
+		_daily_day = ""
 	if _daily:
 		progression.level = DAILY_FIRST_LEVEL
 		level.level = DAILY_FIRST_LEVEL
 		Rules.speed = Rules.speed_for_level(level.level)
+		_daily_day = daily_date()   # (this run's day, kept to its end)
 		level.daily_seed = daily_seed()   # (everyone's chains the same today)
 	if LEVEL_CHOICE and progression.level == 1 and not _retry_tutorial and not _daily:   # (not set by the debug --level option; the tutorial: level 1)
 		var start := _session_start_level
@@ -474,9 +476,8 @@ func _ready_body() -> void:
 		_retry = false
 		begin(false)   # a retry goes straight into the run (no tutorial)
 	else:
-		# The level choice shows once a later start level is unlocked; the
-		# daily run once she's played at all.
-		hud.menu.daily_open = _save_flag("played")
+		# The level choice shows once a later start level is unlocked. (The
+		# daily run is always there; its leaderboard once she's tried it.)
 		_send_crash_report()
 		hud.menu.open(progression.level, LEVEL_CHOICE and _unlocked_start_levels().size() > 1)
 		if not debug:
@@ -1170,7 +1171,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return   # (her name's asked for in a moment)
 	if hud.leaderboard.visible:
 		get_viewport().set_input_as_handled()
-		hud.leaderboard.handle(event)
+		hud.leaderboard.handle(event, Vector2.ZERO if event is InputEventKey else _screen_pos(event))
 		return
 	if hud.name_entry.visible:
 		get_viewport().set_input_as_handled()
@@ -1371,7 +1372,7 @@ static var _retry := false
 # --- the daily run -----------------------------------------------------------
 # Today's run (from the title screen, once she's played; its start screen
 # first): from DAILY_FIRST_LEVEL on chains that are the same for everyone
-# today (the date, UTC, seeds them: see Level.daily_seed), timed; clearing
+# today (the date in California, seeds them: see Level.daily_seed), timed; clearing
 # DAILY_LAST_LEVEL (reaching the level after it) ends it. A retry is another
 # go at today's.
 
@@ -1383,13 +1384,41 @@ const DAILY_LAST_LEVEL := 25
 var _daily_time := 0.0   # seconds of play this run (the pause menu stops it)
 
 
-## Today's date (UTC: the same day everywhere at once), e.g. "2026-11-28".
+## Today's date in California (Pacific time: PST, or PDT in summer), the same
+## day everywhere at once, e.g. "2026-11-28": a new daily at midnight there.
+## (Until 2 Dec 2026 it was UTC's date; the boards keep the days they had.)
 static func daily_date() -> String:
-	return Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_system()))
+	return pacific_date(int(Time.get_unix_time_from_system()))
+
+
+## The date in California at a moment (seconds since 1970, UTC). Daylight
+## time (UTC-7) runs from 2 am on the second Sunday in March to 2 am on the
+## first Sunday in November; otherwise it's UTC-8.
+static func pacific_date(unix: int) -> String:
+	var year := int(Time.get_datetime_dict_from_unix_time(unix - 8 * 3600)["year"])
+	var starts := _nth_sunday_utc(year, 3, 2) + 10 * 3600   # (2 am PST)
+	var ends := _nth_sunday_utc(year, 11, 1) + 9 * 3600     # (2 am PDT)
+	var offset := -7 * 3600 if unix >= starts and unix < ends else -8 * 3600
+	return Time.get_date_string_from_unix_time(unix + offset)
+
+
+## Midnight UTC at the start of the nth Sunday of a month.
+static func _nth_sunday_utc(year: int, month: int, n: int) -> int:
+	var first := int(Time.get_unix_time_from_datetime_dict({"year": year, "month": month, "day": 1}))
+	var weekday := int(Time.get_datetime_dict_from_unix_time(first)["weekday"])   # (0: Sunday)
+	return first + ((7 - weekday) % 7 + 7 * (n - 1)) * 86400
+
+
+## The day of the daily she's running (fixed at its start: a run over
+## midnight still counts for the day it began), or today's.
+static var _daily_day := ""
+
+static func daily_run_day() -> String:
+	return _daily_day if _daily_day != "" else daily_date()
 
 
 static func daily_seed() -> int:
-	return ("red flash daily " + daily_date()).hash()
+	return ("red flash daily " + daily_run_day()).hash()
 
 
 ## A time as the daily shows it: 12:34.56 (minutes, seconds, hundredths).
@@ -1401,7 +1430,7 @@ static func daily_time_text(t: float) -> String:
 func _daily_best() -> float:
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)
-	return float(cfg.get_value("daily", daily_date(), -1.0))
+	return float(cfg.get_value("daily", daily_run_day(), -1.0))
 
 
 ## Today's highest peak flawless streak in a daily before this run (-1: none
@@ -1409,9 +1438,9 @@ func _daily_best() -> float:
 func _daily_flawless_before(this_run: int) -> int:
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)
-	var before := int(cfg.get_value("daily_flawless", daily_date(), -1))
+	var before := int(cfg.get_value("daily_flawless", daily_run_day(), -1))
 	if this_run > before and not debug:
-		cfg.set_value("daily_flawless", daily_date(), this_run)
+		cfg.set_value("daily_flawless", daily_run_day(), this_run)
 		cfg.save(SAVE_PATH)
 	return before
 
@@ -1421,7 +1450,7 @@ func _save_daily_best(t: float) -> void:
 		return
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)
-	cfg.set_value("daily", daily_date(), t)
+	cfg.set_value("daily", daily_run_day(), t)
 	cfg.save(SAVE_PATH)
 
 
@@ -3773,13 +3802,13 @@ func _post_daily_time(seconds: float) -> void:
 	var straight_on := _daily_name_new   # (her first: on from her name to the leaderboard, nothing in between)
 	_daily_name_new = false
 	if straight_on:
-		hud.leaderboard.open(daily_date(), name, "Posting Your Time...")
+		hud.leaderboard.open(daily_run_day(), name, "Posting Your Time...")
 		hud.leaderboard.locked = true
 	# Her best on the board so far (it outlasts the browser's memory of it):
 	# beating it is a new best.
-	var before := await _daily_board().fetch(daily_date(), name)
+	var before := await _daily_board().fetch(daily_run_day(), name)
 	var had: Array = before.get("me", []) if before.get("error", "") == "" else []
-	var err := await _daily_board().post(daily_date(), name, seconds, best_sweep)
+	var err := await _daily_board().post(daily_run_day(), name, seconds, best_sweep)
 	if err != "":
 		hud.set_daily_rank("-", err)
 		hud.set_daily_best(_daily_local_new, _daily_local_note)
@@ -3787,7 +3816,7 @@ func _post_daily_time(seconds: float) -> void:
 			hud.leaderboard.locked = false
 			hud.leaderboard.show_board({"error": err})
 		return
-	var board := await _daily_board().fetch(daily_date(), name)
+	var board := await _daily_board().fetch(daily_run_day(), name)
 	var me: Array = board.get("me", [])
 	if me.is_empty():
 		hud.set_daily_rank("-", "Posted")
@@ -3821,27 +3850,39 @@ const DAILY_BOARD_REFRESH := 20.0
 var _board_opened := 0   # (each opening's refreshing stops when it's closed or opened again)
 
 ## (`already_up`: it's open with the board in: just keep it fresh.)
-func _open_daily_board(already_up := false) -> void:
+## Today's board, kept fresh (every DAILY_BOARD_REFRESH seconds) while it's
+## up; another day's (its arrows: _on_board_day) once.
+func _open_daily_board(already_up := false, fetch_first := not already_up) -> void:
 	_board_opened += 1
 	var opened := _board_opened
 	var name := _daily_name()
 	if not already_up:
 		hud.leaderboard.open(daily_date(), name)
+	if not hud.leaderboard.day_changed.is_connected(_on_board_day):
+		hud.leaderboard.day_changed.connect(_on_board_day)
 	if not DailyBoard.available():
 		hud.leaderboard.show_board({"error": "No Leaderboard In This Build"})
 		return
-	var fetch_now := not already_up
+	var fetch_now := fetch_first
 	while hud.leaderboard.visible and opened == _board_opened:
 		if fetch_now:
-			var board := await _daily_board().fetch(daily_date(), name)
+			var day := hud.leaderboard.day
+			var board := await _daily_board().fetch(day, name)
 			if not hud.leaderboard.visible or opened != _board_opened:
 				return
 			hud.leaderboard.show_board(board)
+			if day != hud.leaderboard.today:
+				return   # (an earlier day: it won't change)
 		fetch_now = true
 		var t := 0.0
 		while hud.leaderboard.visible and opened == _board_opened and t < DAILY_BOARD_REFRESH:
 			await get_tree().process_frame
 			t += get_process_delta_time()
+
+
+## The leaderboard's arrows: that day's board.
+func _on_board_day(_day: String) -> void:
+	_open_daily_board(true, true)
 
 
 ## Her personal bests (kept in the save file, "bests"): the most kills and
@@ -4053,10 +4094,11 @@ func _start_level_input(event: InputEvent) -> bool:
 	return true
 
 
-## The highest level she has reached (in any run), kept in the save file
-## (in a browser: the site's storage, so it lasts between visits).
+## The highest level she has reached (in a regular run: the daily starts at
+## 21, so it unlocks no start levels), kept in the save file (in a browser:
+## the site's storage, so it lasts between visits).
 func _note_level_reached(n: int) -> void:
-	if debug:   # (test runs don't unlock anything)
+	if debug or _daily:   # (test runs and the daily don't unlock anything)
 		return
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)

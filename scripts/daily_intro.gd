@@ -10,6 +10,8 @@ const GOAL_SIZE := 30
 const NOTE_SIZE := 18
 const BUTTON_SIZE := Vector2(300, 64)
 const BUTTON_GAP := 14.0
+const WARN_GAP := 8.0   # between the note and "Not Beginner Friendly"
+const BUTTONS_GAP := 22.0   # between the words and the buttons
 
 var day := ""
 var first_level := 21
@@ -75,20 +77,25 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
+## The words over the buttons: title, goal, note, warning, and the gap under them.
+func _head_h() -> float:
+	return TITLE_SIZE + 30.0 + GOAL_SIZE + 14.0 + NOTE_SIZE + WARN_GAP + NOTE_SIZE + BUTTONS_GAP
+
+
 func _layout_k() -> float:
-	var h := TITLE_SIZE + 30.0 + GOAL_SIZE + 14.0 + NOTE_SIZE + 40.0 + _buttons().size() * (BUTTON_SIZE.y + BUTTON_GAP)
+	var h := _head_h() + _buttons().size() * (BUTTON_SIZE.y + BUTTON_GAP)
 	return minf(1.0, minf((size.y - 24.0) / h, (size.x - 32.0) / 520.0))
 
 
 func _top() -> float:
 	var k := _layout_k()
-	var h := TITLE_SIZE + 30.0 + GOAL_SIZE + 14.0 + NOTE_SIZE + 40.0 + _buttons().size() * (BUTTON_SIZE.y + BUTTON_GAP)
+	var h := _head_h() + _buttons().size() * (BUTTON_SIZE.y + BUTTON_GAP)
 	return (size.y - h * k) / 2.0
 
 
 func _button_rect(i: int) -> Rect2:
 	var k := _layout_k()
-	var y0 := _top() + (TITLE_SIZE + 30.0 + GOAL_SIZE + 14.0 + NOTE_SIZE + 40.0) * k
+	var y0 := _top() + _head_h() * k
 	var s := BUTTON_SIZE * k
 	return Rect2(Vector2((size.x - s.x) / 2.0, y0 + i * (s.y + BUTTON_GAP * k)), s)
 
@@ -101,7 +108,9 @@ func _draw() -> void:
 	y += 30.0 * k
 	y = _centred("Race To Finish Level %d" % last_level, GOAL_SIZE, Color.WHITE, y, k)
 	y += 14.0 * k
-	_centred("From Level %d. Everyone Gets The Same Enemies." % first_level, NOTE_SIZE, Color(1, 1, 1, 0.6), y, k)
+	y = _centred("From Level %d. Everyone Gets The Same Enemies." % first_level, NOTE_SIZE, Color(1, 1, 1, 0.6), y, k)
+	y += WARN_GAP * k
+	_centred("Not Beginner Friendly", NOTE_SIZE, Color(1, 0.45, 0.4, 0.9), y, k)   # (it starts at level 21)
 	var ids := _buttons()
 	for i in ids.size():
 		var r := _button_rect(i)

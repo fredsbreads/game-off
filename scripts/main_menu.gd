@@ -105,8 +105,9 @@ func close() -> void:
 	visible = false
 
 
-## The daily run's button shows once she's played (main.gd sets it).
-var daily_open := false
+## The daily run's button: always there, from the first visit (its
+## leaderboard waits until she's tried it: DailyIntro.show_board).
+var daily_open := true
 
 
 func _buttons() -> Array[String]:

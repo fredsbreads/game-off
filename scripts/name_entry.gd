@@ -15,7 +15,7 @@ const BOTTOM_W := {"shift": 1.7, "space": 5.0, "del": 2.2}   # in keys
 
 var text := ""
 var why := ""        # why the last try was refused, shown under the name
-var upper := true    # capitals (on for the first letter, then off; Shift toggles)
+var upper := false   # capitals: off to start; Shift (Aa) turns them on until pressed again
 var _keys: Array = []   # [[Rect2, id], ...] (a letter or digit, or a BOTTOM id), laid out each draw
 var _buttons: Array = []   # (a computer's: Skip and Done under the box)
 var _t := 0.0
@@ -33,7 +33,7 @@ func open(start := "", over := "") -> void:
 	header = over
 	text = start
 	why = ""
-	upper = start == ""
+	upper = false
 	visible = true
 	queue_redraw()
 
@@ -86,8 +86,7 @@ func _press(id: String) -> void:
 				close()
 				submitted.emit(name)
 		_:
-			_type(id.to_upper() if upper else id.to_lower())
-			upper = false
+			_type(id.to_upper() if upper else id.to_lower())   # (Shift stays as it is)
 	queue_redraw()
 
 

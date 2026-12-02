@@ -91,7 +91,10 @@ func post(day: String, name: String, seconds: float, flawless: int) -> String:
 func fetch(day: String, name: String) -> Dictionary:
 	var best := {}   # name -> [name, seconds, flawless] (its best)
 	for page in MAX_PAGES:
-		var res := await _call(HTTPClient.METHOD_GET, "/leaderboards/%s/entries?page=%d&propKey=day&propValue=%s" % [BOARD, page, day.uri_encode()])
+		# (withDeleted: the board is set to refresh daily on Talo, which
+		# archives entries at its own reset time (midnight UTC); this still
+		# lists them.)
+		var res := await _call(HTTPClient.METHOD_GET, "/leaderboards/%s/entries?page=%d&withDeleted=1&propKey=day&propValue=%s" % [BOARD, page, day.uri_encode()])
 		if res.is_empty() or not res.has("entries"):
 			return {"top": [], "me": [], "error": "Couldn't Reach The Leaderboard"}
 		for e in res["entries"]:
