@@ -3678,6 +3678,8 @@ func _game_over() -> void:
 	if _daily:
 		_daily_game_over()
 		return
+	if progression.level >= 1 and _lesson == Lesson.NONE and not _tutorial:
+		_note_session_run()   # (it sends in the background: not waited for)
 	var final_score := score()
 	var new_best := final_score > best_score
 	if new_best:
@@ -3688,6 +3690,71 @@ func _game_over() -> void:
 		"score": final_score, "best": best_score, "new_best": new_best,
 		"bests": _update_bests(),
 	})
+
+
+## --- play stats -------------------------------------------------------------
+## A session (the game opened, until it's closed): its regular runs (any
+## start level; not the daily or the tutorial), the highest level and the
+## highest flawless streak reached in them. After each run, the session so far
+## goes to Talo as a "Session" event (DailyBoard.send_event): a session's last
+## one is where she stopped. Anonymous: a random ID for this device, and her
+## leaderboard name if she has one.
+const STATS_EVENT := "Session"
+static var _session_id := ""
+static var _session_runs := 0
+static var _session_max_level := 0
+static var _session_max_flawless := 0
+
+func _note_session_run() -> void:
+	if _session_id == "":
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		_session_id = "%08x" % rng.randi()
+	_session_runs += 1
+	_session_max_level = maxi(_session_max_level, progression.level)
+	_session_max_flawless = maxi(_session_max_flawless, best_sweep)
+	if debug or not DailyBoard.available():   # (test runs send nothing)
+		return
+	var props := {
+		"session": _session_id,
+		"runs": _session_runs,
+		"max_level": _session_max_level,
+		"max_flawless": _session_max_flawless,
+		"run_start_level": _run_start_level,
+		"run_level": progression.level,
+		"device": "phone" if Hud.is_touch() else "computer",
+	}
+	var name := _daily_name()
+	if name != "":
+		props["name"] = name
+	var board := _daily_board()
+	await board.send_event(_device_id(), STATS_EVENT, props)
+	props["day"] = daily_date()
+	board.post_session_row(_device_id(), _device_runs(), props)   # (its row on the "Session" board)
+
+
+## Regular runs ever on this device (the Session board's score: it only grows).
+func _device_runs() -> int:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	var n := int(cfg.get_value("progress", "runs_ever", 0)) + 1
+	cfg.set_value("progress", "runs_ever", n)
+	cfg.save(SAVE_PATH)
+	return n
+
+
+## This device's anonymous ID for the stats (made once, kept in the save).
+func _device_id() -> String:
+	var cfg := ConfigFile.new()
+	cfg.load(SAVE_PATH)
+	var id := str(cfg.get_value("progress", "device_id", ""))
+	if id == "":
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		id = "%08x%08x" % [rng.randi(), rng.randi()]
+		cfg.set_value("progress", "device_id", id)
+		cfg.save(SAVE_PATH)
+	return id
 
 
 ## The title screen's "Daily Speedrun": its start screen.

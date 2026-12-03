@@ -153,6 +153,58 @@ func send_report(text: String, who: String) -> String:
 	return ""
 
 
+## Play stats (main.gd: a session's runs so far), as a Talo event under this
+## device's own anonymous ID ("stats" service; the ID's kept in the save).
+## Seen in Talo's dashboard (Events). Returns true if it went.
+const STATS_SERVICE := "stats"
+static var _stats_headers: Array = []   # (this session's identity, once made)
+static var _stats_identifying := false
+
+func send_event(device_id: String, event_name: String, props: Dictionary) -> bool:
+	if not await _stats_identify(device_id):
+		return false
+	var sent := await _call(HTTPClient.METHOD_POST, "/events",
+			{"events": [{"name": event_name, "props": _prop_list(props), "timestamp": int(Time.get_unix_time_from_system() * 1000.0)}]}, _stats_headers)
+	return not sent.is_empty()
+
+
+## The same stats as this device's row on the "Session" board (one row per
+## device, kept to its latest session: the board keeps a player's best
+## score, so `score` must grow with every post: main.gd sends its runs ever).
+## One table to read them all in (Talo's Leaderboards), and readable here.
+const SESSION_BOARD := "Session"
+
+func post_session_row(device_id: String, score: int, props: Dictionary) -> bool:
+	if not await _stats_identify(device_id):
+		return false
+	var res := await _call(HTTPClient.METHOD_POST, "/leaderboards/%s/entries" % SESSION_BOARD,
+			{"score": score, "props": _prop_list(props)}, _stats_headers)
+	return not res.is_empty()
+
+
+## This device's stats identity, made once a session.
+func _stats_identify(device_id: String) -> bool:
+	while _stats_identifying:
+		await get_tree().process_frame   # (another send is making it)
+	if not _stats_headers.is_empty():
+		return true
+	_stats_identifying = true
+	var res := await _call(HTTPClient.METHOD_POST, "/players/identify", {"service": STATS_SERVICE, "identifier": device_id})
+	_stats_identifying = false
+	if res.is_empty() or not res.has("alias"):
+		return false
+	var alias: Dictionary = res["alias"]
+	_stats_headers = ["X-Talo-Alias: %d" % int(alias["id"]), "X-Talo-Player: %s" % str(alias["player"]["id"])]
+	return true
+
+
+static func _prop_list(props: Dictionary) -> Array:
+	var list: Array = []
+	for k in props:
+		list.append({"key": str(k), "value": str(props[k])})
+	return list
+
+
 ## One request; the reply's JSON (a Dictionary), or {} if it failed.
 func _call(method: int, path: String, body = null, extra: Array = []) -> Dictionary:
 	var key := access_key()
