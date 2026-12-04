@@ -14,9 +14,11 @@ extends RefCounted
 ## "Skipped" = an enemy that was under one of your markers during the chain
 ## and is still alive when it ends.
 ##
-## The bar can't go past full (no overflow). Levelling up only happens when a
-## PERFECT or CLEAN chain ends with the bar full; a DROPPED or SINGLE chain
-## can fill it, but the level-up then waits for the next good ending.
+## Levelling up only happens when a PERFECT or CLEAN chain ends with the bar
+## full; whatever that chain added past full carries into the next level's
+## bar (up to a whole bar), so a big chain (the Red Flash) is never wasted on
+## a nearly full one. A DROPPED or SINGLE chain can fill the bar but not past
+## it, and the level-up then waits for the next good ending.
 ##
 ## Bar size at level x = CHAINS_PER_LEVEL x the average chain length at that
 ## level, so two clean chains fill it, or a perfect plus a bit more (one
@@ -39,10 +41,14 @@ const TUTORIAL_BAR := 19.0   # (its single kill, D F D chain and perfect combo d
 
 ## Adds a finished chain to the bar. Returns true if it levelled up.
 func add_chain(kills: int, grade: String) -> bool:
-	bar = minf(bar + kills * float(MULTIPLIER[grade]), bar_size())
+	var filled := bar + kills * float(MULTIPLIER[grade])
 	var can_level := grade == "PERFECT" or grade == "CLEAN"
-	if can_level and bar >= bar_size() - 0.001:
+	if can_level and filled >= bar_size() - 0.001:
+		var over := maxf(filled - bar_size(), 0.0)
+		var was := level
 		level += 1
-		bar = 0.0
+		# The overflow carries on (not out of the tutorial: level 1 starts empty).
+		bar = minf(over, bar_size()) if was >= 1 else 0.0
 		return true
+	bar = minf(filled, bar_size())
 	return false

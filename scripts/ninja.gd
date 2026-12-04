@@ -33,10 +33,10 @@ const NINJA_ART := {
 		{"sheet": N_ATTACK, "frames": [1, 2, 3], "hold": 2, "body_from": {}},
 		{"sheet": N_ATTACK2, "frames": [1, 2, 3], "hold": 2, "body_from": {}},
 	],
-	"by_pose": [
-		{"swing": 0, "gap": 1.9},
-		{"swing": 1, "gap": 2.9},
-		{"swing": 0, "gap": 1.9},
+	"by_pose": [   # (a tile further back than the knight-like 1.9 / 2.9)
+		{"swing": 0, "gap": 2.9},
+		{"swing": 1, "gap": 3.9},
+		{"swing": 0, "gap": 2.9},
 	],
 	"windup_anim": "stance", "windup_frame": 0,
 	"engaged_anim": "stance", "engaged_frame": 0,   # after a clash: his stance too

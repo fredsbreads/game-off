@@ -196,6 +196,9 @@ func _ready() -> void:
 	_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	_material = _part_material(1)
 	_sprite.material = _material
+	if art == Shadow.SHADOW_ART:   # (the Shadow, her remnants) her arc's own colours: behind, like the others'
+		for m in [_material, _arc.material]:
+			m.set_shader_parameter("shadow_arc", true)
 	add_child(_sprite)
 	_sprite.play("idle")
 	_sprite.frame = randi() % _sprite.sprite_frames.get_frame_count("idle")
@@ -355,6 +358,8 @@ func _leave_ghost(beat := 0.0, her_pose := 0) -> void:
 		var mat := _part_material(part)
 		mat.set_shader_parameter("outline_color", art["outline"])
 		mat.set_shader_parameter("glint", 1.0)
+		if art == Shadow.SHADOW_ART:   # (her arc's own colours: behind her, like the others')
+			mat.set_shader_parameter("shadow_arc", true)
 		if part == 2:   # (her body keeps the thin outline)
 			mat.set_shader_parameter("outline_px", SLASH_OUTLINE_PX)
 			mat.set_shader_parameter("arc_tint", SLASH_ARC_TINT)

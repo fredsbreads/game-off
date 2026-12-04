@@ -23,8 +23,22 @@ uniform float aura_px = 2.5;
 
 varying vec4 tint;
 
+// (The Shadow) her arc isn't pure white: a pinkish white edged in dark red
+// (tools/build_shadow_sprites.py). With this on, those count as arc too.
+uniform bool shadow_arc = false;
+
+bool near(vec3 a, vec3 b) {
+	return all(lessThan(abs(a - b), vec3(0.006)));
+}
+
 bool is_arc(vec4 c) {
-	return c.a > 0.0 && c.r > 0.999 && c.g > 0.999 && c.b > 0.999;
+	if (c.a <= 0.0) {
+		return false;
+	}
+	if (c.r > 0.999 && c.g > 0.999 && c.b > 0.999) {
+		return true;
+	}
+	return shadow_arc && (near(c.rgb, vec3(1.0, 248.0, 248.0) / vec3(1.0, 255.0, 255.0)) || near(c.rgb, vec3(120.0, 0.0, 14.0) / 255.0));
 }
 
 // A neighbour's alpha for the outline, counting only the part this sprite

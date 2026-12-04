@@ -193,6 +193,15 @@ var _autos_landed := 0          # auto-chains finished this run (every other one
 const LOSE_COLOUR_TIME := 0.3     # back to red when the streak breaks
 const FINISHER_ZOOM := 0.35
 const FINISHER_SIDE := 2.2          # tiles either side of the enemy she strikes from
+# ...nudged per enemy, side and pose so each slash sits right against his art
+# (tiles: negative = closer). [left side: poses 1-3], [right side: poses 1-3].
+const FINISHER_NUDGE := {
+	"grunt":  [[-0.5, 0.0, -0.5], [0.0, 0.5, 0.0]],
+	"knight": [[-0.5, 0.0, -0.5], [-1.0 / 3.0 + 0.25, 1.0 / 3.0, -1.0 / 3.0 + 0.25]],
+	"ninja":  [[-0.75, -0.25, -0.75], [-0.5, 0.0, -0.5]],
+	"master": [[-1.0 / 3.0, 1.0 / 6.0, -1.0 / 3.0], [-0.5, 0.0, -0.5]],
+	"shadow": [[-0.5, 0.0, -0.5], [-0.5, 0.0, -0.5]],
+}
 var _finishing := false
 const CLASH_PAUSE_FACTOR := 1.25   # the freeze after a clash is this much longer
 # A clash gets its moment: both hold still mid-swing for this long (a press
@@ -1528,11 +1537,28 @@ func _on_option_changed(key: String) -> void:
 
 
 func _set_paused(value: bool) -> void:
+	_sideways_held = false   # (the pause menu's pause now: turning upright doesn't lift it)
 	get_tree().paused = value
 	if value:
 		_paused_at_msec = Time.get_ticks_msec()
 		_clear_pending()
 	hud.show_paused(value, _web_canvas_rotated())
+
+
+## A phone held sideways mid-run (the "play in portrait" screen): the whole
+## game waits, as when paused, so nothing plays on behind it (a finisher's or
+## the auto-chain's timed slashes did, while the daily's clock had stopped).
+## Only lifts the pause it made itself (not the pause menu's).
+var _sideways_held := false
+
+func _hold_while_sideways() -> void:
+	var want := state == State.PLAYING and hud.needs_portrait()
+	if want == _sideways_held:
+		return
+	if want and get_tree().paused:
+		return   # (already paused: the pause menu's)
+	_sideways_held = want
+	get_tree().paused = want
 
 
 ## Auto-pause when the window/tab/app loses focus (not during bot runs).
@@ -1708,6 +1734,7 @@ func _take_pending_move(can_fire: bool) -> int:
 
 func _physics_process(delta: float) -> void:
 	_forget_shift_if_none_down()
+	_hold_while_sideways()
 	if get_tree().paused:
 		return
 	_state_time += delta
@@ -2144,6 +2171,22 @@ func _teleport(move: int) -> void:
 ## freeze frame while her colour sweeps across the screen; then the chain
 ## ends. The enemy stays standing until it's over, then falls. She keeps the colour
 ## until the streak breaks (_break_streak).
+## Where a finisher slash puts her: `side` -1 (left of the enemy) or 1
+## (right), in `pose` (0-2), FINISHER_SIDE out plus that enemy's nudge.
+func _fin_x(k: Enemy, side: int, pose: int) -> float:
+	var kind := "grunt"
+	if k is Shadow or k is Remnant:
+		kind = "shadow"
+	elif k is Master:
+		kind = "master"
+	elif k is Ninja:
+		kind = "ninja"
+	elif k is Knight:
+		kind = "knight"
+	var nudge: float = FINISHER_NUDGE[kind][0 if side < 0 else 1][clampi(pose, 0, 2)]
+	return k.tile_x + side * (FINISHER_SIDE + nudge)
+
+
 func _finisher(k: Enemy, grade: String, to_rainbow := false) -> void:
 	# The whole thing the first time in a run; after that, the quick one. With
 	# Red (Original) picked, always the quick one (no colour changes to show).
@@ -2184,11 +2227,9 @@ func _finisher(k: Enemy, grade: String, to_rainbow := false) -> void:
 	_pause_elapsed = 0.0
 	k.take_hit(_fin_hop)   # (her first strike) the enemy recoils, and stays standing until it's over
 	# Far enough either side of the enemy that it's seen between her strikes.
-	var left_x := k.tile_x - FINISHER_SIDE
-	var right_x := k.tile_x + FINISHER_SIDE
 	# The first slash too: her hit landed at the usual strike distance (close
 	# to the enemy); on this same frame she's put back to where the others are.
-	player.x = left_x
+	player.x = _fin_x(k, -1, player.last_pose())
 	player.strike(player.last_pose())
 	player.hold_slash(_fin_hop)
 	_finisher_bolt()
@@ -2205,7 +2246,7 @@ func _finisher(k: Enemy, grade: String, to_rainbow := false) -> void:
 	for i in order.size():
 		t.tween_interval(_fin_hop)
 		var last := i == order.size() - 1
-		t.tween_callback(_finisher_strike.bind(k, right_x if i % 2 == 0 else left_x, -1.0 if i % 2 == 0 else 1.0, order[i], grade if last else ""))
+		t.tween_callback(_finisher_strike.bind(k, _fin_x(k, 1 if i % 2 == 0 else -1, order[i]), -1.0 if i % 2 == 0 else 1.0, order[i], grade if last else ""))
 	if to_rainbow:   # the regular music sinks through the slashes, to the level-up
 		_music_finisher_duck(order.size() * _fin_hop + _fin_after + _fin_sweep)
 	# The freeze frame: pink sweeps across her, then the level-up.
@@ -2445,10 +2486,8 @@ func _auto_finale(grade: String) -> void:
 	_finale_slashing = true
 	player.cinematic = true
 	k.take_hit(AUTO_SLASH_HOP_GOLDEN if Palette.pink >= 1.0 else AUTO_SLASH_HOP)
-	var left_x := k.tile_x - FINISHER_SIDE
-	var right_x := k.tile_x + FINISHER_SIDE
 	_finale_home_x = player.x   # (back here under the big strike's flash)
-	player.x = left_x
+	player.x = _fin_x(k, -1, player.last_pose())
 	player.strike(player.last_pose())
 	player.hold_slash(AUTO_SLASH_HOP)
 	var poses: Array = []
@@ -2467,9 +2506,9 @@ func _auto_finale(grade: String) -> void:
 	for i in order.size():
 		t.tween_interval(hop)
 		if i % 2 == 0:
-			t.tween_callback(_auto_slash.bind(k, right_x, -1.0, order[i], hop))
+			t.tween_callback(_auto_slash.bind(k, _fin_x(k, 1, order[i]), -1.0, order[i], hop))
 		else:
-			t.tween_callback(_auto_slash.bind(k, left_x, 1.0, order[i], hop))
+			t.tween_callback(_auto_slash.bind(k, _fin_x(k, -1, order[i]), 1.0, order[i], hop))
 	t.tween_interval(AUTO_SLASH_TO_BANG)
 	t.tween_callback(_auto_finale_strike.bind(grade, k))
 
