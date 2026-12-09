@@ -1404,11 +1404,23 @@ static func daily_date() -> String:
 ## time (UTC-7) runs from 2 am on the second Sunday in March to 2 am on the
 ## first Sunday in November; otherwise it's UTC-8.
 static func pacific_date(unix: int) -> String:
+	return Time.get_date_string_from_unix_time(unix + _pacific_offset(unix))
+
+
+## California's offset from UTC at a moment, in seconds (see pacific_date).
+static func _pacific_offset(unix: int) -> int:
 	var year := int(Time.get_datetime_dict_from_unix_time(unix - 8 * 3600)["year"])
 	var starts := _nth_sunday_utc(year, 3, 2) + 10 * 3600   # (2 am PST)
 	var ends := _nth_sunday_utc(year, 11, 1) + 9 * 3600     # (2 am PDT)
-	var offset := -7 * 3600 if unix >= starts and unix < ends else -8 * 3600
-	return Time.get_date_string_from_unix_time(unix + offset)
+	return -7 * 3600 if unix >= starts and unix < ends else -8 * 3600
+
+
+## The time in California as one number that reads as a date and sorts by
+## it: 202612081242 is 8 Dec 2026, 12:42 (the Session board's score, so its
+## newest rows come first).
+static func pacific_stamp(unix: int) -> int:
+	var t := Time.get_datetime_dict_from_unix_time(unix + _pacific_offset(unix))
+	return int(t["year"]) * 100000000 + int(t["month"]) * 1000000 + int(t["day"]) * 10000 + int(t["hour"]) * 100 + int(t["minute"])
 
 
 ## Midnight UTC at the start of the nth Sunday of a month.
@@ -3769,10 +3781,12 @@ func _note_session_run() -> void:
 	var board := _daily_board()
 	await board.send_event(_device_id(), STATS_EVENT, props)
 	props["day"] = daily_date()
-	board.post_session_row(_device_id(), _device_runs(), props)   # (its row on the "Session" board)
+	props["device_runs"] = _device_runs()
+	# (its row on the "Session" board, scored by when: newest first)
+	board.post_session_row(_device_id(), pacific_stamp(int(Time.get_unix_time_from_system())), props)
 
 
-## Regular runs ever on this device (the Session board's score: it only grows).
+## Regular runs ever on this device (the Session board's device_runs).
 func _device_runs() -> int:
 	var cfg := ConfigFile.new()
 	cfg.load(SAVE_PATH)

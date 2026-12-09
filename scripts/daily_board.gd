@@ -170,7 +170,8 @@ func send_event(device_id: String, event_name: String, props: Dictionary) -> boo
 
 ## The same stats as this device's row on the "Session" board (one row per
 ## device, kept to its latest session: the board keeps a player's best
-## score, so `score` must grow with every post: main.gd sends its runs ever).
+## score, so `score` must grow with every post: main.gd sends the time, as
+## main.pacific_stamp, which also puts the newest rows first).
 ## One table to read them all in (Talo's Leaderboards), and readable here.
 const SESSION_BOARD := "Session"
 
