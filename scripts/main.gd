@@ -2917,9 +2917,12 @@ func _update_knight_threats() -> void:
 		# Once you're fighting a knight she's past warning you (no wind-up, no swish).
 		var across := state == State.PLAYING and not k.engaged \
 				and Rules.knight_across(k.tile_x, k.row, player.x, player.row)
-		# A ninja also watches straight ahead (see ninja.gd).
+		# A ninja also watches straight ahead (see ninja.gd). Not while a
+		# finisher or the Red Flash's finale has her blinking either side of
+		# its enemy: those spots aren't where she runs from, and an alert
+		# there would have him strike the moment she came into reach after.
 		var ahead := state == State.PLAYING and k.forward_aggro and not k.engaged \
-				and k.watching(player.x, player.row)
+				and not player.cinematic and k.watching(player.x, player.row)
 		if ahead:
 			k.alerted = true
 		across = across or ahead
